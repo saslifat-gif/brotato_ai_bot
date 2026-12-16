@@ -96,6 +96,12 @@ class UiAutomationResult:
 
 
 class AutoUiController:
+    @property
+    def full_restart(self) -> bool:
+        return os.environ.get("BROTATO_V4_FULL_RESTART", "").strip() not in {
+            "", "0", "false", "no", "off"
+        }
+
     def __init__(
         self,
         max_shop_buys: int = 4,
@@ -282,13 +288,7 @@ class AutoUiController:
             return next_wave[0] if next_wave else None
         if phase == "game_over":
             restarts = available_actions(state, "restart")
-            if os.environ.get("BROTATO_V4_FULL_RESTART", "").strip() not in {
-                "",
-                "0",
-                "false",
-                "no",
-                "off",
-            }:
+            if self.full_restart:
                 full = [
                     action
                     for action in restarts
@@ -461,13 +461,7 @@ class AutoUiController:
                         f"role={pending_phase_change[1]} phase={phase}"
                     )
                 idle_ok_phases = {"wave_end", "menu"}
-                if os.environ.get("BROTATO_V4_FULL_RESTART", "").strip() not in {
-                    "",
-                    "0",
-                    "false",
-                    "no",
-                    "off",
-                }:
+                if self.full_restart:
                     idle_ok_phases = {*idle_ok_phases, "game_over"}
                 if (
                     pending_phase_change is None

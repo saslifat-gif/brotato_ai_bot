@@ -1,9 +1,15 @@
 # Brotato AI
 
-This repository contains one active V4 system for Brotato: a structured game
-bridge, a single control pipeline, human-demonstration recording, training,
-replay, and evaluation. The old screen-capture detector generations are no
-longer part of the runtime.
+A structured game bridge supplies observations to one movement controller.
+Use the same runtime to record demonstrations, train policies, or evaluate a run.
+
+| Task | Start here |
+| --- | --- |
+| Train boss and horde policies | [Danger 5 practice](docs/practice.md#practice) |
+| Test a build with no retries | [Single attempt](docs/practice.md#score-a-single-attempt) |
+| Record a human run | [Manual demonstrations](#manual-demonstrations) |
+| Understand the code | [Architecture](docs/ARCHITECTURE.md) |
+| Find previous experiments or migrate old tasks | [Archive](archive/README.md) |
 
 ## Setup
 
@@ -14,6 +20,8 @@ Windows 10/11 and Python 3.11 are supported. Install the requirements in the
 ```powershell
 conda activate bota_ai
 Set-Location C:\ml\brotato
+python -m pip install -e ".[dev]"
+brotato-ai --help
 $env:PYTHONPATH = "src"
 python -m v4.install_mod --game-dir "C:\Program Files (x86)\Steam\steamapps\common\Brotato"
 ```
@@ -71,11 +79,13 @@ pytest
 
 ```text
 src/brotato_ai/     shared domain, bridge, control, data, policy, and evaluation code
-v4/                 active runtime, trainer, recorder, evaluator, DAgger tools, and mod
+v4/                 runtime, bridge mod, recording and evaluation commands
+v4/practice/        shared Danger 5 training, shop strategy and single-attempt evaluation
 tests/              unit, replay, and integration tests
 docs/               architecture, operations, and dataset/evaluation notes
 models/             local checkpoints and recordings (ignored by Git)
-reports/            local evaluation output (ignored by Git)
+reports/            local sessions, output and snapshots (ignored by Git)
+archive/            historical results, launch presets and experiment source index
 ```
 
 The existing `models/version_3` folder name is retained only to avoid moving

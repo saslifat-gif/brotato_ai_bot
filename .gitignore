@@ -43,3 +43,10 @@ temp/
 
 # Windows special file accidentally created in some sessions
 /nul
+
+# Generated local sessions, save snapshots, and packaging output
+/reports/
+/build/
+/dist/
+*.egg-info/
+.ruff_cache/

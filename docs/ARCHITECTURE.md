@@ -37,6 +37,24 @@ passes the safety and generalization gates.
 | DAgger selection and review | `v4/dagger_*.py` |
 | game mod | `v4/mod/Lifat-BrotatoRLBridge` |
 
+## Danger 5 practice
+
+The [practice and attempt commands](practice.md) share one implementation in
+`v4/practice/`. The CLI dispatches both from the same command registry.
+
+| Module | Owns |
+| --- | --- |
+| `runtime` | CLI paths, profile selection, output files and the game connection |
+| `routing` | Live encounter selection and rollout boundaries |
+| `economy` | Material targeting with the existing observation layout |
+| `planner` and `shop` | SMG combinations, upgrades and confirmation of menu actions |
+| `learner` and `train` | Separate PPO buffers, learning and checkpoint integrity |
+| `evaluate` | Native restart, frozen inference, per-wave statistics and terminal outcome |
+
+Importing the modules does not select a save, open a bridge, redirect output,
+or change the working directory. Each live session owns its output folder.
+The old scripts under `reports/` are available in the [archive](../archive/README.md).
+
 ## Modes
 
 - `HANDCRAFTED` (default): existing production behavior; no learned human

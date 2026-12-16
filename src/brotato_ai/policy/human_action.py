@@ -9,7 +9,7 @@ Contract (see docs/ARCHITECTURE.md, "Learned-model contract"):
   probability distribution, the change-gate probability, and a diagnostic
   duration estimate.
 
-The change-gate output is experimental.  Per docs/event_human_imitation_results.md
+The change-gate output is experimental.  Per archive/docs/event_human_imitation_results.md
 its hold/change detection is weak (held-out F1 ~0.14), so production modes may
 use the action head at explicit decision points but must never use the change
 gate to time transitions.

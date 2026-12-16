@@ -1,9 +1,8 @@
 @echo off
 setlocal
-cd /d "%~dp0"
-set "PYTHON=C:\Users\lifat\miniconda3\envs\bota_ai\python.exe"
-set "PYTHONPATH=C:\ml\brotato\src;C:\ml\brotato;%PYTHONPATH%"
-set "MODEL_ROOT=C:\ml\brotato\models\version_3"
+cd /d "%~dp0..\.."
+set "PYTHONPATH=%CD%\src;%CD%;%PYTHONPATH%"
+set "MODEL_ROOT=%CD%\models\version_3"
 set "PARENT_DIR=%MODEL_ROOT%\ranged_smg_v2"
 set "RUN_DIR=%PARENT_DIR%\anchor_anneal_20_to_0_10k"
 set "BROTATO_V4_OUTPUT_DIR=%RUN_DIR%"
@@ -25,7 +24,7 @@ exit /b 2
 :start
 echo [anchor-anneal] Fresh v4 model output=%RUN_DIR%
 echo [anchor-anneal] Human anchor: 0.20 -> 0.00 over 10000 timesteps
-"%PYTHON%" -u -m brotato_ai.training.ppo --source-model "%SOURCE_MODEL%" --dataset "%SEMANTIC_DATASET%" --raw-dataset "%RAW_DATASET%" --raw-cache-only --state-hz 24 --torch-threads 1 --device cuda --timesteps 10000 --bc-coefficient 0.20 --bc-coefficient-final 0.0 --bc-anneal-steps 10000 --run-name V4AnchorAnneal20To0_10k
+python -u -m brotato_ai.training.ppo --source-model "%SOURCE_MODEL%" --dataset "%SEMANTIC_DATASET%" --raw-dataset "%RAW_DATASET%" --raw-cache-only --state-hz 24 --torch-threads 1 --device cuda --timesteps 10000 --bc-coefficient 0.20 --bc-coefficient-final 0.0 --bc-anneal-steps 10000 --run-name V4AnchorAnneal20To0_10k
 set "EXIT_CODE=%ERRORLEVEL%"
 echo [anchor-anneal] Trainer exited with code %EXIT_CODE%.
 if not "%EXIT_CODE%"=="0" pause
