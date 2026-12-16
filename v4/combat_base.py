@@ -181,9 +181,12 @@ def _nearest(items: list[Mapping[str, Any]], px: float, py: float):
 
 
 def _enemy_is_boss(enemy: Mapping[str, Any]) -> bool:
+    """Use the same movement precautions for live bosses and elites."""
+    if enemy.get("dead"):
+        return False
     token = f"{enemy.get('id', '')} {enemy.get('type', '')} {enemy.get('name', '')}".lower()
-    return bool(enemy.get("is_boss")) or any(
-        term in token for term in ("boss", "summoner", "\u53ec\u5524")
+    return bool(enemy.get("is_boss") or enemy.get("is_elite")) or any(
+        term in token for term in ("boss", "elite", "summoner", "\u53ec\u5524", "\u7cbe\u82f1")
     )
 
 

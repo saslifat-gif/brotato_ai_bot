@@ -6,6 +6,8 @@ from collections import deque
 from typing import Any, Deque, Mapping
 
 import numpy as np
+from brotato_ai.control.circle_risk import circle_risk
+from brotato_ai.control.slash_risk import slash_risk
 
 from v4.combat_base import (
     ACTION_VECTORS,
@@ -334,6 +336,10 @@ def _boss_escape_risk(
                 action_risk += body_risk
                 proximity = max(proximity, body_risk)
         for indicator in indicators:
+            if indicator.get("slash_frames") or indicator.get("shape") == "circle":
+                score = slash_risk if indicator.get("slash_frames") else circle_risk
+                action_risk += min(1., score(indicator, px, py, player_radius, speed, movement) / 12.)
+                continue
             if _owner_threat_code(indicator, enemies_by_runtime) < 1.0:
                 continue
             ix, iy = _xy(indicator.get("position"))

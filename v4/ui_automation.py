@@ -53,6 +53,22 @@ def shop_budget_limits(
     return buys, rerolls, reserve
 
 
+def _is_hourglass(choice: object) -> bool:
+    """Match the unspent item only, including localized bridge identifiers."""
+    if not isinstance(choice, Mapping):
+        return False
+    keys = {"item_hourglass", "hourglass", "沙漏", "effect_hourglass"}
+    if any(str(choice.get(k, "")).strip().casefold() in keys
+           for k in ("id", "base_id", "name_key", "display_name")):
+        return True
+    effects = choice.get("effects")
+    return isinstance(effects, (tuple, list)) and any(
+        str(effect.get(field, "")).strip().casefold() in keys
+        for effect in effects if isinstance(effect, Mapping)
+        for field in ("key", "text_key", "custom_key")
+    )
+
+
 def available_actions(state: Mapping[str, Any], role: str) -> list[dict[str, Any]]:
     ui = state.get("ui", {})
     actions = ui.get("actions", []) if isinstance(ui, Mapping) else []
@@ -61,6 +77,7 @@ def available_actions(state: Mapping[str, Any], role: str) -> list[dict[str, Any
         for action in actions
         if isinstance(action, Mapping)
         and action.get("role") == role
+        and not (role in ("buy", "take_item") and _is_hourglass(action.get("choice")))
         # Brotato 1.1 shop parents make the bridge classify BanButton as buy.
         # Never treat this irreversible shop choice as a purchase.
         and not (role == "buy" and str(action.get("name", "")).lower().replace("_", "") == "banbutton")
@@ -216,6 +233,14 @@ class AutoUiController:
                 return None
             take = available_actions(state, "take_item")
             recycle = available_actions(state, "recycle_item")
+            # Inspect both buttons even while one is disabled during the popup.
+            if any(
+                isinstance(action, Mapping)
+                and action.get("role") in ("take_item", "recycle_item")
+                and _is_hourglass(action.get("choice"))
+                for action in state.get("ui", {}).get("actions", ())
+            ):
+                return dict(recycle[0], _policy_source="skip_hourglass") if recycle else None
             ranked = self._rank_structured(
                 state, [*take, *recycle], allow_learned=False
             )

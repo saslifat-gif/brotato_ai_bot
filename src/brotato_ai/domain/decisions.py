@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 
 DECISION_SCHEMA_VERSION = 2
-DecisionSource = Literal["policy", "hazard", "crowd_recovery", "material_pickup"]
+DecisionSource = Literal["policy", "hazard", "crowd_recovery", "material_pickup", "idle_escape", "elite_escape"]
 
 
 @dataclass(frozen=True)
@@ -118,6 +118,10 @@ class DecisionTrace:
     human_agrees: bool | None = None
     human_fallback_reason: str = ""
     schema_version: int = DECISION_SCHEMA_VERSION
+    dangerous_idle_ms: float = 0.0
+    wave_number: int = 0
+    pickup_suppressed: bool = False
+    boss_context: dict | None = None
 
     @property
     def hazard_overridden(self) -> bool:
@@ -137,6 +141,12 @@ class DecisionTrace:
             "requested_action": self.decision.requested_action,
             "final_action": self.decision.applied_action,
             "decision_source": self.source,
+            "wave_number": self.wave_number,
+            "pickup_suppressed": self.pickup_suppressed,
+            "boss_context": self.boss_context,
+            "hazard_action": self.hazard_decision.applied_action,
+            "recovery_action": self.recovery_decision.applied_action,
+            "dangerous_idle_ms": self.dangerous_idle_ms,
             "override": self.decision.overridden,
             "hazard_override": self.hazard_overridden,
             "recovery_mode": self.recovery_active,

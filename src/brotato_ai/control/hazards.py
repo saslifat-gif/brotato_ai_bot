@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from brotato_ai.control.circle_risk import circle_risk
+from brotato_ai.control.slash_risk import slash_risk
 from typing import Any
 from collections.abc import Iterable, Mapping
 
@@ -59,10 +61,33 @@ def _nearest(
 
 
 def _enemy_is_boss(enemy: Mapping[str, Any]) -> bool:
+    """Use the same movement precautions for live bosses and elites."""
+    if enemy.get("dead"):
+        return False
     token = f"{enemy.get('id', '')} {enemy.get('type', '')} {enemy.get('name', '')}".lower()
-    return bool(enemy.get("is_boss")) or any(
-        term in token for term in ("boss", "summoner", "\u53ec\u5524")
+    return bool(enemy.get("is_boss") or enemy.get("is_elite")) or any(
+        term in token for term in ("boss", "elite", "summoner", "\u53ec\u5524", "\u7cbe\u82f1")
     )
+
+
+def _boss_crossing_risk(rx, ry, vx, vy, clearance):
+    """Project relative motion up to 800 ms for fast closing paths.
+
+    Relative velocity includes player movement. A receding boss or one already
+    at closest approach is handled by the existing separation score.
+    """
+    approach = -(rx * vx + ry * vy)
+    if approach <= 0:
+        return 0.0
+    # Extend the forecast only for fast approaches. Ordinary body spacing
+    # still uses the short horizon, including when the player walks forward.
+    closing_speed = approach / max(1.0, math.hypot(rx, ry))
+    horizon = .80 if closing_speed >= 600 else .45
+    t = min(horizon, approach / max(1.0, vx * vx + vy * vy))
+    distance = math.hypot(rx + vx * t, ry + vy * t)
+    if distance >= clearance:
+        return 0.0
+    return 14.0 * (1.0 - distance / clearance) ** 2 * (1.0 - t)
 
 
 def _enemy_runtime_index(
@@ -308,6 +333,66 @@ def _crowd_density_risk(
     return float(density * (1.0 + 0.6 * toward))
 
 
+def _escape_forecast(enemies, px, py, speed, radius, width, height):
+    """Estimate contact along the approach and remaining ways out after a turn.
+
+    Score a short commitment (180 ms) followed by eight possible turns (270 ms).
+    Both segments use relative velocity. A wall closes an exit, and an enemy
+    moving away from an existing overlap does not block that escape.
+    """
+    result = np.zeros(len(MoveAction))
+    nearby = []
+    for enemy in enemies:
+        if enemy.get("dead"):
+            continue
+        x, y = _relative(enemy, px, py)
+        vx, vy = _xy(enemy.get("velocity"))
+        reach = radius + max(12., _number(enemy.get("radius"), 40.)) + 12.
+        if math.hypot(x, y) <= reach + .45 * (speed + math.hypot(vx, vy)):
+            nearby.append((x, y, vx, vy, reach, _enemy_is_boss(enemy)))
+    if not nearby:
+        return result
+
+    x, y, vx, vy, reach, boss = np.asarray(nearby, dtype=float).T
+    ax, ay = (_ACTION_XY * speed).T
+    dx = vx - ax[:, None]
+    dy = vy - ay[:, None]
+    # Catch fast ordinary enemies that cross between now and the endpoint.
+    # Boss contact is already scored by _boss_crossing_risk.
+    along = -(x * dx + y * dy)
+    closest = np.clip(along / np.maximum(1., dx * dx + dy * dy), 0., .45)
+    miss = np.hypot(x + dx * closest, y + dy * closest)
+    closing = (along > 0.) & (boss == 0.)
+    depth = np.maximum(0., 1. - miss / reach)
+    result += np.max(np.where(closing, 8. * depth**2 * (1. - closest), 0.), axis=1)
+    if len(nearby) < 2:
+        return result
+
+    # At the turn, look for a corridor that stays open along its entire length.
+    tx = x + .18 * dx
+    ty = y + .18 * dy
+    ux = dx[None, 1:, :]
+    uy = dy[None, 1:, :]
+    rx, ry = tx[:, None, :], ty[:, None, :]
+    approach = -(rx * ux + ry * uy)
+    t = np.clip(approach / np.maximum(1., ux * ux + uy * uy), 0., .27)
+    blocked = (approach > 0.) & ((rx + t * ux)**2 + (ry + t * uy)**2 < reach**2)
+    end_x = px + .18 * ax[:, None] + .27 * ax[None, 1:]
+    end_y = py + .18 * ay[:, None] + .27 * ay[None, 1:]
+    walls = ((end_x < radius) | (end_x > width - radius)
+             | (end_y < radius) | (end_y > height - radius))
+    exits = np.count_nonzero(~(walls | blocked.any(axis=2)), axis=1)
+    # A turn cannot rescue a first segment that already left the arena.
+    turn_x, turn_y = px + .18 * ax, py + .18 * ay
+    invalid = ((turn_x < min(px, radius)) | (turn_x > max(px, width - radius))
+               | (turn_y < min(py, radius)) | (turn_y > max(py, height - radius)))
+    exits[invalid] = 0
+    # Penalize losing the last few exits only if a better route exists.
+    deficit = np.minimum(4, exits.max()) - np.minimum(4, exits)
+    result += .12 * deficit**2
+    return result
+
+
 class UnifiedHazardScorer:
     """Score enemy, projectile, telegraph, and boundary risk for every action."""
 
@@ -392,6 +477,10 @@ class UnifiedHazardScorer:
                 enemy_risk += ((danger - distance) / danger) ** 2 * (
                     6.0 if charging else 2.0
                 )
+        enemy_risk += _escape_forecast(
+            enemies, px, py, player_speed, max(18., _number(player.get("radius"), 28.)),
+            width, height,
+        )[int(action)]
         enemy_risk += _crowd_density_risk(
             enemies, future_x, future_y, movement, px, py
         )
@@ -412,6 +501,12 @@ class UnifiedHazardScorer:
                 boss_distance = math.hypot(ex - future_x, ey - future_y)
                 boss_radius = max(45.0, _number(enemy.get("radius"), 55.0))
                 separation = max(480.0, boss_radius + player_radius + 300.0)
+                vx, vy = _xy(enemy.get("velocity"))
+                clearance = boss_radius + player_radius + 25.0
+                enemy_risk += _boss_crossing_risk(
+                    ex - px, ey - py, vx - movement[0] * player_speed,
+                    vy - movement[1] * player_speed, clearance,
+                )
                 if boss_distance < separation:
                     enemy_risk += ((separation - boss_distance) / separation) ** 2 * 10.0
 
@@ -438,6 +533,12 @@ class UnifiedHazardScorer:
 
         for indicator in _nearest(_items(state.get("attack_indicators")), px, py)[:32]:
             token = f"{indicator.get('id', '')} {indicator.get('type', '')}".lower()
+            if "incoming_projectile" in token:
+                continue
+            if indicator.get("slash_frames") or indicator.get("shape") == "circle":
+                score = slash_risk if indicator.get("slash_frames") else circle_risk
+                indicator_risk += score(indicator, px, py, max(18., _number(player.get("radius"), 28.)), player_speed, movement)
+                continue
             owner_is_boss = _owner_threat_code(indicator, enemies_by_runtime) >= 1.0
             if (
                 not owner_is_boss
@@ -604,12 +705,22 @@ class UnifiedHazardScorer:
                 ex, ey = _xy(enemy.get("position"))
                 boss_radius = max(45.0, _number(enemy.get("radius"), 55.0))
                 separation = max(480.0, boss_radius + player_radius + 300.0)
+                vx, vy = _xy(enemy.get("velocity"))
+                clearance = boss_radius + player_radius + 25.0
+                for candidate, (mx, my) in ACTION_VECTORS.items():
+                    enemy_risk[int(candidate)] += _boss_crossing_risk(
+                        ex - px, ey - py, vx - mx * player_speed,
+                        vy - my * player_speed, clearance,
+                    )
                 boss_distance = np.hypot(ex - future[:, 0], ey - future[:, 1])
                 close = boss_distance < separation
                 if np.any(close):
                     norm = (separation - boss_distance[close]) / separation
                     enemy_risk[close] += norm * norm * 10.0
 
+        enemy_risk += _escape_forecast(
+            enemies, px, py, player_speed, player_radius, width, height
+        )
         projectile_risk = np.zeros(len(MoveAction), dtype=np.float64)
         near_projectiles = [
             projectile
@@ -662,6 +773,13 @@ class UnifiedHazardScorer:
         indicator_risk = np.zeros(len(MoveAction), dtype=np.float64)
         for indicator in ranked_indicators:
             token = f"{indicator.get('id', '')} {indicator.get('type', '')}".lower()
+            if "incoming_projectile" in token:
+                continue
+            if indicator.get("slash_frames") or indicator.get("shape") == "circle":
+                score = slash_risk if indicator.get("slash_frames") else circle_risk
+                for candidate, movement in ACTION_VECTORS.items():
+                    indicator_risk[int(candidate)] += score(indicator, px, py, player_radius, player_speed, movement)
+                continue
             owner_is_boss = _owner_threat_code(indicator, enemies_by_runtime) >= 1.0
             if (
                 not owner_is_boss

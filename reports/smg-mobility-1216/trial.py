@@ -5,7 +5,7 @@ root=d.parent.parent
 os.chdir(root)
 sys.path[:0]=[str(d),str(root),str(root/'src')]
 sys.stdout=sys.stderr=open(d/'trial.log','a',encoding='utf8',buffering=1)
-os.environ.update(BROTATO_V4_FULL_RESTART='1',BROTATO_V4_UI_DATASET=str(d/'shop.jsonl'),BROTATO_V4_UI_BUILD_PROFILE='ranged_sustain',BROTATO_V4_AUTOMATE_MENUS='1',BROTATO_V4_SAFETY_SHIELD='1',BROTATO_V4_POLICY_MODE='HANDCRAFTED',BROTATO_V4_RESET_TIMEOUT='90',BROTATO_V4_STATE_TIMEOUT='30')
+os.environ.update(BROTATO_V4_FULL_RESTART='1',BROTATO_V4_COMBAT_DATASET=str(d/'decisions.jsonl'),BROTATO_V4_UI_DATASET=str(d/'shop.jsonl'),BROTATO_V4_UI_BUILD_PROFILE='ranged_sustain',BROTATO_V4_AUTOMATE_MENUS='1',BROTATO_V4_SAFETY_SHIELD='1',BROTATO_V4_POLICY_MODE='HANDCRAFTED',BROTATO_V4_RESET_TIMEOUT='90',BROTATO_V4_STATE_TIMEOUT='30')
 from capture import key,stats
 from planner import dps,options,plans,rate
 from v4.ui_automation import AutoUiController,available_actions,UiAutomationResult,ui_action_message

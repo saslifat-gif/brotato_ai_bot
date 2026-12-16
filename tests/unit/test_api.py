@@ -952,13 +952,17 @@ def test_bridge_uses_godot3_safe_boolean_type_and_load_guard():
     assert "const MAX_PROJECTILES := 64" in bridge
     assert "const MAX_PICKUPS := 32" in bridge
     assert "func _state_interval_sec() -> float:" in bridge
-    assert "func _append_projectile_attack_indicator(projectile, output: Array)" in bridge
-    assert "_collect_attack_indicators(main, projectile_nodes)" in bridge
+    assert "func _timed_window(projectile)" in bridge
+    assert "func _slash_geometry(" in bridge
+    assert '"slash_frames": frames' in bridge
+    assert '"type": "circle_warning"' in bridge
+    assert "incoming_projectile" not in bridge
+    assert "_collect_attack_indicators(main)" in bridge
     assert "func _build_raw_state() -> Dictionary:" in bridge
     assert "_collect_projectiles(main, projectiles, MAX_PROJECTILES, projectile_nodes)" in bridge
     assert '"projectiles": projectiles' in bridge
     assert '"hostile": _is_hostile_projectile(projectile)' in bridge
-    assert '"source": "projectile"' in bridge
+    assert '"source": "hitbox_animation"' in bridge
     assert '"attack_warning"' in bridge
     assert '"semantic_entities_v2"' in bridge
     assert '"pickup_semantics"' in bridge
@@ -982,7 +986,7 @@ def test_bridge_uses_godot3_safe_boolean_type_and_load_guard():
     assert '"enemy_action_risk"' in bridge
     assert '"boundary_action_risk"' in bridge
     assert '"configurable_state_rate"' in bridge
-    assert "now_ms - _last_indicator_scan_ms >= 250" in bridge
+    assert "now_ms - _last_indicator_scan_ms >= 75" in bridge
     assert "var _property_name_cache := {}" in bridge
     assert '"width": static_data["width"]' in bridge
     assert '"attack_method": attack_method' in bridge

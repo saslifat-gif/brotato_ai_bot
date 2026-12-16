@@ -1,7 +1,7 @@
 extends Node
 
 const PROTOCOL_VERSION := 1
-const MOD_VERSION := "0.3.27"
+const MOD_VERSION := "0.3.31"
 const HOST := "127.0.0.1"
 const PORT := 4242
 const RAW_RECORD_PORT := 4243
@@ -104,6 +104,8 @@ var _latest_human_action := 0
 var _last_human_input_ms := 0
 var _latest_human_input := {}
 var _last_attack_indicators := []
+var _timed_warnings := []
+var _window_cache := {}
 var _indicator_scan_nodes := 0
 var _indicator_scan_seen := {}
 var _projectile_scan_nodes := 0
@@ -463,6 +465,34 @@ func _publish_raw_state() -> void:
 		_raw_stream = null
 
 
+# Keep the full roster for the grid and path predictions. Only the serialized
+# enemy arrays are capped. A boss may also occur in the regular list.
+func _enemy_roster(spawner, boss_ids: Dictionary) -> Array:
+	var priority := []
+	var ordinary := []
+	var seen := {}
+	for source in ["bosses", "enemies"]:
+		var entries = _property(spawner, source, [])
+		if typeof(entries) != TYPE_ARRAY:
+			continue
+		for unit in entries:
+			if typeof(unit) != TYPE_OBJECT or not is_instance_valid(unit):
+				continue
+			var uid = unit.get_instance_id()
+			if seen.has(uid):
+				continue
+			seen[uid] = true
+			var info = _entity_static_data(unit)
+			if source == "bosses":
+				boss_ids[uid] = true
+			if source == "bosses" or info["is_boss"] or info["is_elite"]:
+				priority.append(unit)
+			else:
+				ordinary.append(unit)
+	priority.append_array(ordinary)
+	return priority
+
+
 func _build_raw_state() -> Dictionary:
 	var root := get_tree().get_root()
 	var main = root.get_node_or_null("Main")
@@ -471,7 +501,8 @@ func _build_raw_state() -> Dictionary:
 	var projectiles := []
 	var projectile_nodes := []
 	var spawner = main.get_node_or_null("EntitySpawner") if main != null else null
-	var spawned = _property(spawner, "enemies", [])
+	var raw_boss_ids := {}
+	var spawned = _enemy_roster(spawner, raw_boss_ids)
 	if typeof(spawned) == TYPE_ARRAY:
 		for enemy in spawned:
 			if enemies.size() >= MAX_ENEMIES or not is_instance_valid(enemy):
@@ -480,7 +511,9 @@ func _build_raw_state() -> Dictionary:
 				"runtime_id": str(enemy.get_instance_id()),
 				"position": _vector_json(_first_property(enemy, ["global_position", "position"], Vector2.ZERO)),
 				"velocity": _vector_json(_property(enemy, "linear_velocity", Vector2.ZERO)),
-				"boss": bool(_property(enemy, "is_boss", false))
+				"boss": raw_boss_ids.has(enemy.get_instance_id()) or _entity_static_data(enemy)["is_boss"],
+				"elite": _entity_static_data(enemy)["is_elite"],
+				"id": _entity_static_data(enemy)["id"]
 			})
 	if main != null:
 		# Keep the 60 Hz recorder useful for trajectory training without running
@@ -517,6 +550,17 @@ func _exit_tree() -> void:
 	_resume_game()
 
 
+func _is_horde_wave(run_data, wave_number: int) -> bool:
+	# entries are [wave, encounter type, enemy ID]. Type 1 denotes a horde.
+	var schedule = _property(run_data, "elites_spawn", [])
+	if typeof(schedule) == TYPE_ARRAY:
+		for entry in schedule:
+			if typeof(entry) == TYPE_ARRAY and entry.size() >= 2:
+				if entry[0] == wave_number and entry[1] == 1:
+					return true
+	return false
+
+
 func _build_state(include_manual_marks: bool = true) -> Dictionary:
 	var profile_ms := {}
 	var stage_started := OS.get_ticks_msec()
@@ -539,6 +583,7 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 	var attack_indicators := []
 	var ui_actions := []
 	var spawned_enemies := []
+	var roster_boss_ids := {}
 	var zone_service = root.get_node_or_null("ZoneService")
 	var arena_size = _property(zone_service, "current_zone_max_position", Vector2(1920, 1080))
 	if typeof(arena_size) != TYPE_VECTOR2:
@@ -548,14 +593,19 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 	stage_started = OS.get_ticks_msec()
 	if main != null:
 		var spawner = main.get_node_or_null("EntitySpawner")
-		spawned_enemies = _property(spawner, "enemies", [])
+		spawned_enemies = _enemy_roster(spawner, roster_boss_ids)
 		if typeof(spawned_enemies) == TYPE_ARRAY:
 			for enemy in spawned_enemies:
 				if enemies.size() >= MAX_ENEMIES:
 					break
 				if is_instance_valid(enemy):
 					_observe_enemy_death(enemy)
-					enemies.append(_entity_state(enemy))
+					var enemy_info := _entity_state(enemy)
+					if roster_boss_ids.has(enemy.get_instance_id()):
+						enemy_info["boss_roster"] = true
+						if not enemy_info["is_elite"]:
+							enemy_info["is_boss"] = true
+					enemies.append(enemy_info)
 		profile_ms["enemy_export"] = OS.get_ticks_msec() - stage_started
 		stage_started = OS.get_ticks_msec()
 		_collect_projectiles(main, projectiles, MAX_PROJECTILES, projectile_nodes)
@@ -615,15 +665,20 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		# Track hostile projectiles at the control-state cadence.  The richer
 		# forecast is refreshed less often, but its motion model stays current.
 		_update_projectile_motion_history(projectile_nodes)
-		# Warning-node discovery is more expensive than the normal entity export.
-		# Four scans/second at early-wave rate is responsive without worsening the
-		# late-wave frame drops that motivated the adaptive state interval.
+		# Sample animated warnings every control tick. Refresh the fallback
+		# scene search at most every other 24 Hz control tick.
 		var now_ms := OS.get_ticks_msec()
-		if now_ms - _last_indicator_scan_ms >= 250:
+		if now_ms - _last_indicator_scan_ms >= 75:
 			_last_indicator_scan_tick = _tick
 			_last_indicator_scan_ms = now_ms
-			_last_attack_indicators = _collect_attack_indicators(main, projectile_nodes)
-		attack_indicators = _last_attack_indicators.duplicate(true)
+			_last_attack_indicators = _collect_attack_indicators(main)
+		attack_indicators = _timed_warnings.duplicate(true)
+		for cached in _last_attack_indicators:
+			if attack_indicators.size() >= MAX_ATTACK_INDICATORS:
+				break
+			var warning = cached.duplicate(true)
+			warning["time_to_activate"] = max(0.0, float(cached["time_to_activate"]) - (now_ms - _last_indicator_scan_ms) / 1000.0)
+			attack_indicators.append(warning)
 	else:
 		_last_attack_indicators = []
 		_last_indicator_scan_tick = -999999
@@ -678,6 +733,7 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		"arena": {"width": arena_size.x, "height": arena_size.y},
 		"wave": {
 			"number": wave_number,
+			"is_horde": _is_horde_wave(run_data, wave_number),
 			"time_left": float(_property(timer, "time_left", 0.0)),
 			"duration": float(_property(timer, "wait_time", 60.0))
 		},
@@ -921,6 +977,8 @@ func _collect_ui_actions(node, output: Array, phase: String) -> void:
 
 
 func _ui_role(node, phase: String, text: String) -> String:
+	if phase == "menu" and (str(node.name).to_lower().find("continue") >= 0 or str(node.name).to_lower().find("resume") >= 0 or text.to_lower() in ["continue", "resume", "\u7ee7\u7eed"]):
+		return "resume"
 	var token := text.to_lower()
 	var cursor = node
 	var depth := 0
@@ -932,7 +990,7 @@ func _ui_role(node, phase: String, text: String) -> String:
 		cursor = cursor.get_parent()
 		depth += 1
 	if phase == "item_found":
-		if token.find("recycle") >= 0 or token.find("回收") >= 0:
+		if str(node.name).to_lower() == "discardbutton" or token.find("recycle") >= 0 or token.find("回收") >= 0:
 			return "recycle_item"
 		if token.find("take") >= 0 or token.find("keep") >= 0 or token.find("拿取") >= 0:
 			return "take_item"
@@ -980,6 +1038,12 @@ func _ui_choice_data(node, phase: String, role: String) -> Dictionary:
 	var depth := 0
 	while cursor != null and depth < 12:
 		var data = _property(cursor, property_name, null)
+		if phase == "item_found" and data == null:
+			# Both buttons share the item stored on UpgradesUIPlayerContainer.
+			data = _property(cursor, "_item_data", null)
+			if data == null:
+				var description = _property(cursor, "_item_description", null)
+				data = _first_property(description, ["item", "item_data"], null)
 		if data != null:
 			var price := int(_property(cursor, "value", _property(data, "value", 0)))
 			var result := _item_policy_data(data, price)
@@ -1294,6 +1358,7 @@ func _detect_visible_ui_phase(node) -> String:
 		var button_text := str(_property(node, "text", "")).strip_edges().to_lower()
 		if (
 			button_name.find("recycle") >= 0
+			or (button_name == "discardbutton" and str(node.get_path()).to_lower().find("itemscontainer") >= 0)
 			or button_text.find("recycle") >= 0
 			or button_text.find("回收") >= 0
 			or button_name.find("take") >= 0
@@ -1561,6 +1626,7 @@ func _infer_attack_method(token: String) -> String:
 
 
 func _collect_projectiles(main, output: Array, maximum: int, all_nodes: Array) -> void:
+	_timed_warnings = []
 	var seen := {}
 	for path in [
 		"Projectiles",
@@ -1637,6 +1703,8 @@ func _append_projectile(
 	if seen.has(instance_id):
 		return
 	seen[instance_id] = true
+	if _timed_window(projectile):
+		return
 	all_nodes.append(projectile)
 	if output.size() >= maximum:
 		return
@@ -2255,7 +2323,7 @@ func _projectile_static_data(projectile) -> Dictionary:
 	return result
 
 
-func _collect_attack_indicators(main, projectile_nodes: Array = []) -> Array:
+func _collect_attack_indicators(main) -> Array:
 	var output := []
 	_indicator_scan_nodes = 0
 	_indicator_scan_seen = {}
@@ -2270,14 +2338,6 @@ func _collect_attack_indicators(main, projectile_nodes: Array = []) -> Array:
 		for node in get_tree().get_nodes_in_group(group_name):
 			_append_attack_indicator(node, output)
 	_collect_attack_indicators_recursive(main, output)
-	# Some Brotato builds render the red telegraphs as hostile projectile nodes
-	# rather than a separate warning-area node. Mirror those nodes into the
-	# indicator channel so the policy receives the same warning geometry a human
-	# sees instead of an always-empty feature block.
-	for projectile in projectile_nodes:
-		if output.size() >= MAX_ATTACK_INDICATORS:
-			break
-		_append_projectile_attack_indicator(projectile, output)
 	return output
 
 
@@ -2308,6 +2368,8 @@ func _looks_like_attack_indicator(token: String) -> bool:
 		"attack_warning",
 		"attackwarning",
 		"warning_area",
+		"red_circle",
+		"warning_circle",
 		"warningarea",
 		"hit_warning",
 		"hitwarning",
@@ -2329,62 +2391,120 @@ func _looks_like_attack_indicator(token: String) -> bool:
 	return false
 
 
-func _append_projectile_attack_indicator(projectile, output: Array) -> void:
-	if projectile == null or output.size() >= MAX_ATTACK_INDICATORS:
-		return
-	if typeof(projectile) == TYPE_OBJECT and not is_instance_valid(projectile):
-		return
-	if not _is_hostile_projectile(projectile):
-		return
-	var static_data := _projectile_static_data(projectile)
-	var shape_data := _collision_shape_data(projectile)
-	var velocity = _first_property(
-		projectile,
-		["linear_velocity", "velocity", "current_velocity"],
-		Vector2.ZERO
-	)
-	if typeof(velocity) != TYPE_VECTOR2:
-		velocity = Vector2.ZERO
-	var direction = _first_property(projectile, ["direction", "_direction"], Vector2.ZERO)
-	if velocity.length_squared() > 0.01:
-		direction = velocity.normalized()
-	elif typeof(direction) != TYPE_VECTOR2:
-		direction = Vector2.ZERO
-	var lifetime := float(_first_property(
-		projectile,
-		["time_to_live", "lifetime_remaining", "duration_remaining"],
-		0.0
-	))
-	var identity := str(static_data.get("id", "projectile"))
-	var source = _first_property(
-		projectile,
-		["source", "owner_unit", "shooter", "attacker"],
-		null
-	)
-	output.append({
-		"id": identity + ":incoming_projectile",
-		"type": "incoming_projectile " + str(static_data.get("attack_type", "")),
-		"owner_id": _semantic_id(source, null) if source != null else "",
+# Only animated hazards with a known shape and explicit damage window belong here.
+# Ordinary moving bullets remain in the projectile and path channels.
+func _timed_window(projectile) -> bool:
+	var anim = projectile.get_node_or_null("AnimationPlayer")
+	if not (anim is AnimationPlayer) or not anim.is_playing():
+		return false
+	var clip = anim.get_animation(anim.current_animation)
+	if clip == null:
+		return false
+	var key = clip.get_instance_id()
+	if not _window_cache.has(key):
+		var start_at := -1.0
+		var end_at := -1.0
+		for track in range(clip.get_track_count()):
+			if clip.track_get_type(track) != Animation.TYPE_METHOD:
+				continue
+			for idx in range(clip.track_get_key_count(track)):
+				var event = clip.track_get_key_value(track, idx)
+				var method = str(event.get("method", ""))
+				if method == "enable_hitbox" and start_at < 0.0:
+					start_at = clip.track_get_key_time(track, idx)
+				elif method == "disable_hitbox" and start_at >= 0.0 and end_at < 0.0:
+					end_at = clip.track_get_key_time(track, idx)
+		_window_cache[key] = Vector2(start_at, end_at)
+	var window: Vector2 = _window_cache[key]
+	if window.x <= 0.0 or window.y <= window.x or not _is_hostile_projectile(projectile):
+		return false
+	var collision = projectile.get_node_or_null("Hitbox/Collision")
+	if not (collision is CollisionShape2D):
+		return false
+	var rate = float(anim.get_playing_speed())
+	if rate <= 0.0:
+		return false
+	var at = float(anim.current_animation_position)
+	var geometry = {}
+	if collision.shape is RectangleShape2D:
+		geometry = _slash_geometry(clip, collision, window, at, rate)
+		if geometry.empty():
+			return false
+	elif collision.shape is CircleShape2D:
+		var radius = float(collision.shape.radius) * max(abs(collision.global_scale.x), abs(collision.global_scale.y))
+		geometry = {
+			"type": "circle_warning", "position": _vector_json(collision.global_position),
+			"shape": "circle", "radius": radius, "width": 2.0 * radius, "height": 2.0 * radius
+		}
+	else:
+		return false
+	if at >= window.y:
+		return true
+	if _timed_warnings.size() >= MAX_ATTACK_INDICATORS:
+		return false
+	var motion = _first_property(projectile, ["linear_velocity", "velocity", "current_velocity"], Vector2.ZERO)
+	if typeof(motion) != TYPE_VECTOR2:
+		motion = Vector2.ZERO
+	var source = _first_property(projectile, ["source", "owner_unit", "shooter", "attacker"], null)
+	var warning = {
+		"id": _semantic_id(projectile, null),
+		"runtime_id": str(projectile.get_instance_id()),
 		"owner_runtime_id": str(source.get_instance_id()) if typeof(source) == TYPE_OBJECT and is_instance_valid(source) else "",
-		"position": _vector_json(_first_property(
-			projectile, ["global_position", "position"], Vector2.ZERO
-		)),
-		"direction": _vector_json(direction),
-		"rotation": float(_property(
-			projectile,
-			"global_rotation",
-			_property(projectile, "rotation", 0.0)
-		)),
-		"radius": shape_data["radius"],
-		"width": shape_data["width"],
-		"height": shape_data["height"],
-		"shape": shape_data["shape"],
-		"time_to_activate": 0.0,
-		"duration": max(0.0, lifetime),
-		"damage": float(static_data.get("damage", 0.0)),
-		"active": true,
-		"source": "projectile"
-	})
+		"velocity": _vector_json(motion),
+		"time_to_activate": max(0.0, (window.x - at) / rate),
+		"duration": (window.y - max(at, window.x)) / rate,
+		"active": at >= window.x, "source": "hitbox_animation"
+	}
+	for field in geometry:
+		warning[field] = geometry[field]
+	_timed_warnings.append(warning)
+	return true
+
+
+# The preview shape is tiny. Export the actual animated sweep in the current
+# world transform, retaining past keys so the controller can clip at "now".
+func _slash_geometry(clip, collision, window, at, rate) -> Dictionary:
+	var centers := -1
+	var extents := -1
+	for track in range(clip.get_track_count()):
+		if clip.track_get_type(track) != Animation.TYPE_VALUE:
+			continue
+		var path = str(clip.track_get_path(track))
+		if path == "Hitbox/Collision:position":
+			centers = track
+		elif path == "Hitbox/Collision:shape:extents":
+			extents = track
+	if centers < 0 or extents < 0 or clip.track_get_key_count(centers) != clip.track_get_key_count(extents):
+		return {}
+	var frames := []
+	var widest = Vector2.ZERO
+	var middle = Vector2.ZERO
+	var scale_xy = collision.global_scale.abs()
+	for idx in range(clip.track_get_key_count(centers)):
+		var t = clip.track_get_key_time(centers, idx)
+		if t < window.x - 0.0001 or t > window.y + 0.0001:
+			continue
+		if abs(clip.track_get_key_time(extents, idx) - t) > 0.0001:
+			return {}
+		var offset_xy = clip.track_get_key_value(centers, idx)
+		var half_xy = clip.track_get_key_value(extents, idx)
+		if typeof(offset_xy) != TYPE_VECTOR2 or typeof(half_xy) != TYPE_VECTOR2:
+			return {}
+		var center_xy = collision.get_parent().to_global(offset_xy)
+		half_xy *= scale_xy
+		if half_xy.x <= 0.0 or half_xy.y <= 0.0:
+			return {}
+		frames.append([(t - at) / rate, center_xy.x, center_xy.y, half_xy.x, half_xy.y])
+		if half_xy.x > widest.x:
+			widest = half_xy
+			middle = center_xy
+	if frames.size() < 2 or abs(frames[0][0] * rate + at - window.x) > 0.0001 or abs(frames[-1][0] * rate + at - window.y) > 0.0001:
+		return {}
+	return {
+		"type": "slash_warning", "shape": "rectangle", "rotation": collision.global_rotation,
+		"position": _vector_json(middle), "width": 2.0 * widest.x, "height": 2.0 * widest.y,
+		"slash_frames": frames
+	}
 
 
 func _append_attack_indicator(node, output: Array) -> void:
