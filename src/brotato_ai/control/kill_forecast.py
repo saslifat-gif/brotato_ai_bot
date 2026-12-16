@@ -1,5 +1,6 @@
 """Conservative short-term clearance evidence from observed enemy damage."""
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import replace
 import math
 
@@ -18,8 +19,16 @@ class KillForecast:
 
     def update(self, payload, risks):
         self.clearable_count = 0
-        now = float(payload.get('timestamp_ms', -1)) / 1000.
-        context = (payload.get('session'), str(payload.get('wave')))
+        # Bridge frames carry published_at_ms. Older recordings use timestamp_ms.
+        stamp = payload.get('published_at_ms', payload.get('timestamp_ms'))
+        try:
+            now = float(stamp) / 1000.
+        except (TypeError, ValueError, OverflowError):
+            self.reset()
+            return payload, risks
+        wave = payload.get('wave')
+        # time_left changes every frame, even within one wave.
+        context = (payload.get('session'), wave.get('number') if isinstance(wave, Mapping) else wave)
         if (payload.get('phase') != 'combat' or payload.get('dead') or payload.get('victory')
                 or not math.isfinite(now) or now < 0):
             self.reset()

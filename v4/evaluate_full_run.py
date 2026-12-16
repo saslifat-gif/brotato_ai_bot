@@ -36,6 +36,19 @@ def save(path: Path, report: dict) -> None:
     temporary.replace(path)
 
 
+def source_status(root: Path) -> tuple[str | None, bool | None]:
+    """Snapshot the checkout before creating any evaluation output."""
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        changes = subprocess.check_output(
+            ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"],
+            cwd=root,
+        )
+        return commit, bool(changes.strip())
+    except (OSError, subprocess.CalledProcessError):
+        return None, None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
@@ -52,6 +65,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.episodes < 1 or not 4 <= args.state_hz <= 60 or args.episode_seconds <= 0:
         parser.error("episodes and timeout must be positive; state-hz must be 4..60")
+    commit, dirty = source_status(Path(__file__).resolve().parents[1])
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     os.environ["BROTATO_V4_FULL_RESTART"] = "1"
@@ -65,11 +79,6 @@ def main() -> int:
     model = load_temporal_checkpoint(str(args.model.resolve()), device="cpu")
     if model.observation_space.shape != (HierarchicalCombatVectorizer.observation_size,):
         raise ValueError("Checkpoint does not match the V4 hierarchical observation space")
-    try:
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-        dirty = bool(subprocess.check_output(["git", "diff", "--name-only"], text=True).strip())
-    except (OSError, subprocess.CalledProcessError):
-        commit, dirty = None, None
     report = {"schema_version": 1, "started_at": datetime.now(timezone.utc).isoformat(),
               "commit": commit, "source_modified": dirty,
               "model": str(args.model.resolve()), "model_sha256": sha256(args.model),

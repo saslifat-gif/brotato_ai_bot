@@ -502,10 +502,98 @@ class RangedSustainTeacher(RangedSmgTeacher):
         return score
 
     def select(self, state, actions):
+        # At capacity, buying a matching tier can upgrade an equipped SMG.
+        # Require a live enabled purchase button, not a generic inventory entry.
+        weapons = _mapping(state.get("build")).get("weapons", [])
+        if isinstance(weapons, list) and len(weapons) == 6:
+            owned = {_mapping(w).get("id") for w in weapons}
+            materials = _number(_mapping(state.get("counters")).get("materials"))
+            upgrades = []
+            for action in actions:
+                choice = choice_data(action)
+                key = choice.get("id")
+                if (action.get("role") != "buy" or action.get("name") != "BuyButton"
+                        or not action.get("enabled") or choice.get("affordable") is not True
+                        or choice.get("category") != "weapon" or key not in owned
+                        or key not in ("weapon_smg_1", "weapon_smg_2", "weapon_smg_3")):
+                    continue
+                price = _number(choice.get("price"), -1)
+                if 0 <= price <= materials:
+                    tier = int(key[-1])
+                    score = 200 + 20 * tier - 8 * price / max(20, materials)
+                    upgrades.append(RankedUiAction(dict(action), score, "ranged_sustain_merge_v3"))
+            if upgrades:
+                return max(upgrades, key=lambda option: option.score)
         ranked = super().select(state, actions)
         if ranked is None:
             return None
-        return RankedUiAction(ranked.action, ranked.score, "ranged_sustain_teacher_v2")
+        return RankedUiAction(ranked.action, ranked.score, "ranged_sustain_teacher_v3")
+
+
+def menu_character(state: Mapping[str, Any]) -> str:
+    """The live shop can omit the character field but include its inventory entry."""
+    build = _mapping(state.get("build"))
+    explicit = build.get("character_id") or _mapping(state.get("combat")).get("character_id")
+    if explicit:
+        return str(explicit)
+    characters = {
+        str(_mapping(entry).get("id"))
+        for entry in (build.get("items") or [])
+        if str(_mapping(entry).get("id", "")).startswith("character_")
+    }
+    return next(iter(characters)) if len(characters) == 1 else ""
+
+
+class WellRoundedSmgTeacher(RangedSustainTeacher):
+    """Fill and merge SMGs. Rank offensive upgrades independently of durability."""
+
+    priorities = (
+        ("stat_attack_speed", ("upgrade_attack_speed",)),
+        ("stat_ranged_damage", ("upgrade_ranged_damage", "upgrade_projectile_damage")),
+        ("stat_percent_damage", ("upgrade_percent_damage", "upgrade_damage")),
+    )
+
+    def score_choice(self, choice, wave, state=None):
+        if not choice:
+            return float("-inf")
+        item_id = str(choice.get("id", ""))
+        tier = max(0, min(3, _number(choice.get("tier"))))
+        if choice.get("category") == "weapon" or item_id.startswith("weapon_"):
+            if not self._is_smg(choice) or self._weapon_counts(state or {})[2] >= 6:
+                return -1000.0
+            return 500.0 + 15.0 * tier
+
+        stats = effect_totals(choice)
+        base = str(choice.get("base_id", ""))
+        # Weight mixed items by net offensive benefit. Ignore incidental melee.
+        value = (stats["stat_attack_speed"] * 2 + stats["stat_ranged_damage"] * 8
+                 + stats["stat_percent_damage"] + stats["stat_crit_chance"])
+        upgrade = base.startswith("upgrade_") or item_id.startswith("upgrade_")
+        if not upgrade and value < 0:
+            return -100.0
+        for index, (key, ids) in enumerate(self.priorities):
+            matches = base in ids or any(item_id.startswith(prefix + "_") for prefix in ids)
+            if stats[key] > 0 or (matches and stats[key] == 0):
+                # Bounded tie-breakers keep even high-tier secondary buffs below primary ones.
+                return (3 - index) * 100 + min(60.0, max(0.0, value)) + 4 * tier
+        if stats["stat_crit_chance"] > 0 or base == "upgrade_crit_chance":
+            return 44 + 4 * tier
+        if not upgrade:
+            return self._keyword_bonus(choice, wave) - 10.0
+        for index, key in enumerate(("stat_speed", "stat_range", "stat_lifesteal",
+                                     "stat_max_hp", "stat_armor", "stat_dodge",
+                                     "stat_hp_regeneration", "stat_luck", "stat_harvesting")):
+            if stats[key] > 0:
+                return 36 - index * 4 + tier
+        return -10.0
+
+    def select(self, state, actions):
+        # Preserve the tested matching-tier merge and affordability checks.
+        ranked = super().select(state, actions)
+        if ranked is None:
+            return None
+        source = "well_rounded_smg_merge_v1" if ranked.source == "ranged_sustain_merge_v3" else "well_rounded_smg_v1"
+        return RankedUiAction(ranked.action, ranked.score, source)
 
 
 class UiChoiceVectorizer:

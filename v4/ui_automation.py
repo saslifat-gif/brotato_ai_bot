@@ -17,6 +17,8 @@ from v4.ui_build_policy import (
     RangedSustainTeacher,
     StickMeleeTeacher,
     UiDecisionLogger,
+    WellRoundedSmgTeacher,
+    menu_character,
 )
 
 MAX_NO_ACTION_STATES = 30
@@ -104,8 +106,14 @@ class AutoUiController:
             "ranged_sustain": RangedSustainTeacher(),
         }
         self._teacher = teachers.get(str(build_profile).strip().lower())
+        self._character_teachers = {"character_well_rounded": WellRoundedSmgTeacher()}
         self._learned = LearnedUiBuildPolicy(ui_model_path) if ui_model_path else None
         self._decision_logger = UiDecisionLogger(decision_log_path)
+
+    def _character_teacher(self, state):
+        if isinstance(self._teacher, RangedSustainTeacher):
+            return self._character_teachers.get(menu_character(state))
+        return None
 
     def _rank_structured(
         self,
@@ -115,7 +123,12 @@ class AutoUiController:
         allow_learned: bool = True,
     ) -> dict[str, Any] | None:
         ranked: RankedUiAction | None = None
-        if allow_learned and self._learned is not None:
+        specialized = self._character_teacher(state)
+        if specialized is not None:
+            ranked = specialized.select(state, actions)
+            if ranked is None:
+                return None
+        elif allow_learned and self._learned is not None:
             ranked = self._learned.select(state, actions)
         if ranked is None and self._teacher is not None:
             ranked = self._teacher.select(state, actions)
@@ -139,6 +152,8 @@ class AutoUiController:
         safe candidates.
         """
 
+        if self._character_teacher(state) is not None:
+            return self._rank_structured(state, actions, allow_learned=False)
         candidates = actions
         if self._learned is not None and self._teacher is not None:
             candidates = [
@@ -228,7 +243,8 @@ class AutoUiController:
                     return ranked
                 # Old bridge packages have no structured choice metadata. Keep
                 # the verified first-affordable fallback during upgrades.
-                if buy_candidates and not any(action.get("choice") for action in buy_candidates):
+                if (buy_candidates and self._character_teacher(state) is None
+                        and not any(action.get("choice") for action in buy_candidates)):
                     return buy_candidates[0]
             if (
                 self._shop_rerolls < self._shop_reroll_limit

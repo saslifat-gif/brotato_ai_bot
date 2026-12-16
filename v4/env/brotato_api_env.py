@@ -142,6 +142,23 @@ def _projectile_diagnostics(
     }
 
 
+def _record_projectile_outcome(
+    projectile_diagnostics: dict[str, Any], state: Mapping[str, Any], damage_taken: float
+) -> None:
+    dead = bool(state.get("dead"))
+    projectile_visible = bool(projectile_diagnostics["projectile_visible"])
+    projectile_hazard = projectile_diagnostics["projectile_predicted_hazard_count"] > 0
+    projectile_diagnostics.update(
+        {
+            "damage_taken": damage_taken,
+            "damage_after_projectile_visible": damage_taken if projectile_visible else 0.0,
+            "damage_after_projectile_hazard": damage_taken if projectile_hazard else 0.0,
+            "death_after_projectile_visible": bool(dead and projectile_visible),
+            "death_after_projectile_hazard": bool(dead and projectile_hazard),
+        }
+    )
+
+
 def _build_human_policy_stack(cfg: RuntimeConfig, profiler: RuntimeProfiler):
     """Build the optional learned-human-policy stack for the configured mode.
 
@@ -673,17 +690,7 @@ class BrotatoApiEnv(gym.Env):
         except (AttributeError, TypeError, ValueError):
             health_after = health_before
         damage_taken = max(0.0, health_before - health_after)
-        projectile_visible = bool(projectile_diagnostics["projectile_visible"])
-        projectile_hazard = projectile_diagnostics["projectile_predicted_hazard_count"] > 0
-        projectile_diagnostics.update(
-            {
-                "damage_taken": damage_taken,
-                "damage_after_projectile_visible": damage_taken if projectile_visible else 0.0,
-                "damage_after_projectile_hazard": damage_taken if projectile_hazard else 0.0,
-                "death_after_projectile_visible": bool(terminated and projectile_visible),
-                "death_after_projectile_hazard": bool(terminated and projectile_hazard),
-            }
-        )
+        _record_projectile_outcome(projectile_diagnostics, state, damage_taken)
         truncated = not terminated and state.get("phase") != "combat"
         self.last_state = state
         self.previous_action = normalized
