@@ -91,6 +91,26 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def practice_checkpoints(models):
+    """Resolve a completed practice run. Check specialist hashes after loading."""
+    paths = {
+        "frozen": models / "horde_baseline.zip",
+        "boss": models / "boss_final.zip",
+        "horde": models / "horde_final.zip",
+    }
+    for path in paths.values():
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing practice checkpoint: {path}")
+    source = json.loads((models / "settings.json").read_text())
+    integrity = json.loads((models / "integrity.json").read_text())
+    if integrity["original_unchanged"] is not True or digest(paths["frozen"]) != source["original"]:
+        raise ValueError("Frozen baseline failed integrity verification")
+    expected = integrity.get("policy_hashes")
+    if not isinstance(expected, dict) or not all(expected.get(k) for k in ("boss", "horde")):
+        raise ValueError("Missing specialist policy hashes")
+    return paths, expected
+
+
 def weights(model):
     h = hashlib.sha256()
     for param in model.policy.state_dict().values():

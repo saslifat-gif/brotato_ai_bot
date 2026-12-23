@@ -21,6 +21,7 @@ from .runtime import (
     find_save,
     live_game,
     parser,
+    practice_checkpoints,
     prepare_output,
     weights,
 )
@@ -184,26 +185,40 @@ class Practice:
             obs = None if done or trunc else nxt
 
 
-def run_session(output, baseline, boss, seconds, save, check):
+def run_session(output, paths, seconds, save, check, expected=None):
+    baseline, boss, horde = paths["frozen"], paths["boss"], paths["horde"]
     frozen = load_temporal_checkpoint(str(baseline), device="cpu")
     original = weights(frozen)
-    if tuple(frozen.observation_space.shape) != (EconomyVectorizer().observation_size,):
+    shape = (EconomyVectorizer().observation_size,)
+    if tuple(frozen.observation_space.shape) != shape:
         raise ValueError("Incompatible baseline observation size")
-    models = {"horde": Learner("horde", baseline, output), "boss": Learner("boss", boss, output)}
-    if original != models["horde"].initial:
+    models = {k: Learner(k, paths[k], output) for k in ("horde", "boss")}
+    for name, learner in models.items():
+        if tuple(learner.model.observation_space.shape) != shape:
+            raise ValueError(f"Incompatible {name} observation size")
+        if expected is not None and learner.initial != expected[name]:
+            raise ValueError(f"Unexpected {name} weights")
+    if expected is None and original != models["horde"].initial:
         raise ValueError("Horde baseline does not match the frozen model")
     if check:
         preflight(frozen, models)
         return
-    for name, model in models.items():
-        shutil.copy2(model.source, output / f"{name}_baseline.zip")
-        if digest(output / f"{name}_baseline.zip") != digest(model.source):
+
+    # Existing attempt readers always use horde_baseline.zip for ordinary waves.
+    copies = {"frozen": "horde_baseline.zip", "boss": "boss_baseline.zip"}
+    if expected is not None:
+        copies["horde"] = "horde_seed.zip"
+    for name, filename in copies.items():
+        shutil.copy2(paths[name], output / filename)
+        if digest(output / filename) != digest(paths[name]):
             raise OSError(f"Invalid {name} checkpoint copy")
     atomic_json(
         output / "settings.json",
         dict(
             source=str(baseline),
             boss_source=str(boss),
+            horde_source=str(horde),
+            horde_sha256=digest(horde),
             original=digest(baseline),
             boss_sha256=digest(boss),
             seconds=seconds,
@@ -226,7 +241,7 @@ def run_session(output, baseline, boss, seconds, save, check):
             for model in models.values():
                 model.save("final" if complete else "interrupted")
             intact = weights(frozen) == original and all(
-                digest(m.source) == digest(output / f"{k}_baseline.zip") for k, m in models.items()
+                digest(paths[k]) == digest(output / filename) for k, filename in copies.items()
             )
             atomic_json(
                 output / "integrity.json",
@@ -242,29 +257,39 @@ def run_session(output, baseline, boss, seconds, save, check):
 
 def main():
     cli = parser("practice", __doc__)
-    cli.add_argument(
+    source = cli.add_mutually_exclusive_group(required=True)
+    source.add_argument(
         "--baseline",
         type=Path,
-        required=True,
         help="Frozen temporal policy and initial horde weights",
+    )
+    source.add_argument(
+        "--resume-from", type=Path, help="Continue both specialists from a completed practice directory"
     )
     cli.add_argument("--boss", type=Path, help="Initial boss checkpoint (defaults to baseline)")
     cli.add_argument("--seconds", type=int, default=3600)
     args = cli.parse_args()
     if args.seconds <= 0:
         cli.error("--seconds must be positive")
-    baseline = args.baseline.resolve(strict=True)
-    boss = (args.boss or baseline).resolve(strict=True)
+    if args.resume_from is not None:
+        if args.boss is not None:
+            cli.error("--boss requires --baseline")
+        paths, expected = practice_checkpoints(args.resume_from.resolve(strict=True))
+    else:
+        baseline = args.baseline.resolve(strict=True)
+        boss = (args.boss or baseline).resolve(strict=True)
+        paths = dict(frozen=baseline, boss=boss, horde=baseline)
+        expected = None
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     if args.check:
         with TemporaryDirectory() as tmp:
-            run_session(Path(tmp), baseline, boss, args.seconds, None, True)
+            run_session(Path(tmp), paths, args.seconds, None, True, expected)
     else:
         save = find_save(args.save)
         output = prepare_output(args.output, "practice")
         print("Training directory", output, flush=True)
-        run_session(output, baseline, boss, args.seconds, save, False)
+        run_session(output, paths, args.seconds, save, False, expected)
 
 
 if __name__ == "__main__":

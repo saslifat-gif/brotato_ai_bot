@@ -16,10 +16,24 @@ The offline check runs one update per specialist in a temporary directory and ve
 
 - Ordinary waves use the frozen baseline.
 - A live boss or elite activates the boss learner. Use `--boss PATH` to seed it from a previous boss checkpoint.
-- Scheduled hordes activate the horde learner. It starts from the baseline. A live boss takes priority.
+- Scheduled hordes activate the horde learner. In a new run with `--baseline`, it starts from the frozen policy. A live boss takes priority.
 - Separate rollout buffers isolate the two learners. Practice can retry a failed wave.
 
 Follow `status.json` and `fights.jsonl` in the output folder. To stop early, create `stop.request` there and wait for the final checkpoints and `integrity.json`. A fight that ends when a target leaves the roster does not prove a kill.
+
+## Continue both specialists
+
+Use a completed, trusted practice directory to start another session. Choose a new output directory and leave the previous session intact.
+
+```powershell
+brotato-ai practice --resume-from reports\practice-01 --check
+brotato-ai practice --resume-from reports\practice-01 --seconds 3600 --output reports\practice-02
+brotato-ai attempt --models reports\practice-02 --check
+```
+
+The trainer verifies the original baseline and both specialists against the previous session's records before connecting. It loads the boss and horde policies and their optimizer state from the final checkpoints. Ordinary waves still use the original frozen model. Each session starts with empty rollout buffers, new session counters and a fresh time budget. The command does not restore the game or an unfinished encounter.
+
+Use `--resume-from` alone without `--baseline` or `--boss`. For compatibility with earlier evaluators, `horde_baseline.zip` always contains the frozen model. Resumed sessions also save the initial horde policy as `horde_seed.zip`.
 
 ## Score a single attempt
 

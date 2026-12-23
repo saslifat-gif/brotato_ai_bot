@@ -20,6 +20,7 @@ from .runtime import (
     find_save,
     live_game,
     parser,
+    practice_checkpoints,
     prepare_output,
     weights,
 )
@@ -97,21 +98,13 @@ class SingleRun(SmgShop):
 
 
 def load_policies(models):
-    paths = {
-        "frozen": models / "horde_baseline.zip",
-        "boss": models / "boss_final.zip",
-        "horde": models / "horde_final.zip",
-    }
-    source = json.loads((models / "settings.json").read_text())
-    integrity = json.loads((models / "integrity.json").read_text())
-    if not integrity["original_unchanged"] or digest(paths["frozen"]) != source["original"]:
-        raise ValueError("Frozen baseline failed integrity verification")
+    paths, expected = practice_checkpoints(models)
     objects = {}
     for name, path in paths.items():
         model = load_temporal_checkpoint(str(path), device="cpu")
         if model.observation_space.shape != (EconomyVectorizer().observation_size,):
             raise ValueError(f"Incompatible {name} observation size")
-        if name != "frozen" and weights(model) != integrity["policy_hashes"][name]:
+        if name != "frozen" and weights(model) != expected[name]:
             raise ValueError(f"Unexpected {name} weights")
         model.policy.set_training_mode(False)
         model.predict(np.zeros(model.observation_space.shape, np.float32), deterministic=False)
