@@ -5,11 +5,30 @@ Use the same runtime to record demonstrations, train policies, or evaluate a run
 
 | Task | Start here |
 | --- | --- |
+| Play a full solo run from the title screen | [Danger 5 launchers](#play-one-danger-5-run-on-windows) |
 | Train boss and horde policies | [Danger 5 practice](docs/practice.md#practice) |
 | Test a build with no retries | [Single attempt](docs/practice.md#score-a-single-attempt) |
 | Record a human run | [Manual demonstrations](#manual-demonstrations) |
 | Understand the code | [Architecture](docs/ARCHITECTURE.md) |
 | Find previous experiments or migrate old tasks | [Archive](archive/README.md) |
+
+## Play one Danger 5 run on Windows
+
+With Steam running and the local checkpoints installed, double-click a launcher.
+
+| Launcher | Character and starting weapon |
+| --- | --- |
+| [play_danger5_entrepreneur.bat](play_danger5_entrepreneur.bat) | Entrepreneur (企业家) with Double Barrel Shotgun (双管霰弹枪) |
+| [play_danger5_demon.bat](play_danger5_demon.bat) | Demon (恶魔) with Ghost Axe (幽魂斧) |
+| [play_danger5.bat](play_danger5.bat) | Well-Rounded (全能者) with SMG (冲锋枪) |
+| [play_danger5_ranger.bat](play_danger5_ranger.bat) | Ranger (游侠) with SMG (冲锋枪) |
+| [play_danger5_pick.bat](play_danger5_pick.bat) | Choose Start and one of the characters above. The bot selects its weapon and difficulty. |
+
+Each launcher starts one solo Danger 5 game in the Crash Zone. The bot handles
+movement and shopping from the title screen onward. It uses a separate game
+profile and writes a verified result, wave table and offline HTML report.
+Use `-ManualStart` to make the opening selections yourself.
+See [the Danger 5 runner](docs/danger5-smg.md) or [the recorded results](docs/danger5-results.md).
 
 ## Setup
 

@@ -1,7 +1,7 @@
 extends Node
 
 const PROTOCOL_VERSION := 1
-const MOD_VERSION := "0.3.31"
+const MOD_VERSION := "0.3.37"
 const HOST := "127.0.0.1"
 const PORT := 4242
 const RAW_RECORD_PORT := 4243
@@ -123,6 +123,9 @@ var _last_state_profile_tick := -999999
 var _requested_state_hz := 24.0
 var _property_name_cache := {}
 var _training_paused := false
+# Opt-in for fresh-game evaluations. Leave the trainer's reset logic intact
+# for ordinary practice sessions launched without this environment flag.
+var _evaluation_only := OS.get_environment("BROTATO_EVAL_NO_RETRY") == "1"
 var _wave_restart_state = null
 var _wave_restart_number := -1
 
@@ -299,6 +302,9 @@ func _handle_message(line: String) -> void:
 			"state_hz": _requested_state_hz
 		})
 	elif message_type == "training_pause":
+		if _evaluation_only:
+			_send_error("training_pause_disabled")
+			return
 		_training_paused = bool(message.get("paused", false))
 		if _training_paused:
 			get_tree().set_pause(true)
@@ -381,6 +387,9 @@ func record_player_death() -> void:
 
 
 func _activate_ui_action(target: String, sequence: int) -> void:
+	if _evaluation_only and (target == BRIDGE_RESTART_WAVE_ACTION or "retry" in target.to_lower()):
+		_send_ui_result(sequence, target, false, "wave_retry_disabled")
+		return
 	if target == BRIDGE_RESTART_WAVE_ACTION:
 		_restart_saved_wave(sequence, target)
 		return
@@ -396,6 +405,10 @@ func _activate_ui_action(target: String, sequence: int) -> void:
 	if bool(_property(node, "disabled", false)) or not node.is_visible_in_tree():
 		_send_ui_result(sequence, target, false, "target_unavailable")
 		return
+	# A signal alone does not change a toggle button's state. Apply the
+	# native toggle first so the normal lock handler sees the new value.
+	if str(node.name) == "LockButton" and node.toggle_mode:
+		node.pressed = not node.pressed
 	node.emit_signal("pressed")
 	_send_ui_result(sequence, target, true, "")
 	_state_elapsed = _state_interval_sec()
@@ -467,6 +480,27 @@ func _publish_raw_state() -> void:
 
 # Keep the full roster for the grid and path predictions. Only the serialized
 # enemy arrays are capped. A boss may also occur in the regular list.
+func _detail_roster(roster: Array, bosses: Dictionary, origin: Vector2, limit: int) -> Array:
+	# The density grid and swept path scorer still use the complete roster.
+	# Sort only the overflow case. Retain bosses, then nearest enemies,
+	# breaking distance ties by roster order without mutating the source.
+	if roster.size() <= limit:
+		return roster
+	var order := []
+	for i in range(roster.size()):
+		var unit = roster[i]
+		var data = _entity_static_data(unit)
+		var priority = bosses.has(unit.get_instance_id()) or data["is_boss"] or data["is_elite"]
+		var pos = _property(unit, "position", Vector2.ZERO)
+		var distance = origin.distance_squared_to(pos) if typeof(pos) == TYPE_VECTOR2 else INF
+		order.append(Vector2(-1.0 if priority else distance, i))
+	order.sort()
+	var result := []
+	for i in range(limit):
+		result.append(roster[int(order[i].y)])
+	return result
+
+
 func _enemy_roster(spawner, boss_ids: Dictionary) -> Array:
 	var priority := []
 	var ordinary := []
@@ -504,7 +538,8 @@ func _build_raw_state() -> Dictionary:
 	var raw_boss_ids := {}
 	var spawned = _enemy_roster(spawner, raw_boss_ids)
 	if typeof(spawned) == TYPE_ARRAY:
-		for enemy in spawned:
+		var focus = _property(player, "position", Vector2.ZERO)
+		for enemy in _detail_roster(spawned, raw_boss_ids, focus, MAX_ENEMIES):
 			if enemies.size() >= MAX_ENEMIES or not is_instance_valid(enemy):
 				break
 			enemies.append({
@@ -595,11 +630,13 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		var spawner = main.get_node_or_null("EntitySpawner")
 		spawned_enemies = _enemy_roster(spawner, roster_boss_ids)
 		if typeof(spawned_enemies) == TYPE_ARRAY:
-			for enemy in spawned_enemies:
+			for unit in spawned_enemies:
+				_observe_enemy_death(unit)
+			var focus := _json_vector(player_state.get("position", {}))
+			for enemy in _detail_roster(spawned_enemies, roster_boss_ids, focus, MAX_ENEMIES):
 				if enemies.size() >= MAX_ENEMIES:
 					break
 				if is_instance_valid(enemy):
-					_observe_enemy_death(enemy)
 					var enemy_info := _entity_state(enemy)
 					if roster_boss_ids.has(enemy.get_instance_id()):
 						enemy_info["boss_roster"] = true
@@ -644,12 +681,24 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		run_won,
 		visible_ui_phase
 	)
+	var opening_controls := []
+	var inventory_controls := []
+	if _evaluation_only and phase == "menu":
+		_collect_opening_controls(get_tree().current_scene, opening_controls)
 	profile_ms["phase_detection"] = OS.get_ticks_msec() - stage_started
 	stage_started = OS.get_ticks_msec()
-	if phase == "shop":
+	if phase == "shop" and not _evaluation_only:
 		_capture_wave_restart_state(wave_number)
 	if phase != "combat" and phase != "wave_end":
 		build_state = _build_state_for_policy(run_data, run_player_data)
+		if _evaluation_only and scene_name == "Shop" and build_state.get("character_id", "") == "character_ranger":
+			# An inventory popup can contain a Recycle button, but this is
+			# still a shop. Do not present it as a crate reward.
+			for weapon in build_state.get("weapons", []):
+				if weapon.get("id", "") == "weapon_pistol_1":
+					phase = "shop"
+					_collect_opening_controls(get_tree().current_scene, inventory_controls)
+					break
 		if phase == "game_over" and _wave_restart_state != null and _wave_restart_number > 1:
 			ui_actions.append({
 				"id": BRIDGE_RESTART_WAVE_ACTION,
@@ -661,7 +710,7 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 			})
 		_collect_ui_actions(get_tree().current_scene, ui_actions, phase)
 	elif phase == "combat":
-		combat_state = _combat_summary(player, run_data)
+		combat_state = _combat_summary(player, run_data, run_player_data)
 		# Track hostile projectiles at the control-state cadence.  The richer
 		# forecast is refreshed less often, but its motion model stays current.
 		_update_projectile_motion_history(projectile_nodes)
@@ -756,7 +805,7 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		"human_input_age_ms": max(0, OS.get_ticks_msec() - _last_human_input_ms),
 		"human_input": _latest_human_input.duplicate(true),
 		"build": build_state,
-		"ui": {"actions": ui_actions},
+		"ui": {"actions": ui_actions, "opening": opening_controls, "inventory": inventory_controls},
 		"dead": dead,
 		"victory": run_won,
 		"manual_marks": manual_marks
@@ -945,6 +994,38 @@ func _cached_arena_enemy_grid(spawned_enemies, arena_size: Vector2, player_state
 	return _last_arena_enemy_grid
 
 
+func _collect_opening_controls(node, output: Array) -> void:
+	# Setup grids can use focusable Control cells rather than buttons.
+	# Keep them out of the normal shop/training action list.
+	if node == null or output.size() >= 128:
+		return
+	if node is CanvasItem and not node.is_visible_in_tree():
+		return
+	if node is BaseButton:
+		var entry = {"path": str(node.get_path()), "button": node is BaseButton,
+			"text": str(_property(node, "text", "")), "enabled": not bool(node.disabled)}
+		var cell = node
+		for depth in range(5):
+			if cell == null:
+				break
+			var data = _first_property(cell, [
+				"item", "_item", "item_data", "_item_data", "character_data", "_character_data",
+				"weapon_data", "_weapon_data", "difficulty_data", "_difficulty_data", "data", "_data"
+			], null)
+			var key := str(_property(data, "my_id", ""))
+			if not key.empty():
+				entry["item"] = key
+				break
+			var level = _first_property(cell, ["danger", "difficulty", "_difficulty", "difficulty_index"], null)
+			if typeof(level) == TYPE_INT:
+				entry["difficulty"] = int(level)
+				break
+			cell = cell.get_parent()
+		output.append(entry)
+	for child in node.get_children():
+		_collect_opening_controls(child, output)
+
+
 func _collect_ui_actions(node, output: Array, phase: String) -> void:
 	if node == null or output.size() >= MAX_UI_ACTIONS:
 		return
@@ -1048,7 +1129,7 @@ func _ui_choice_data(node, phase: String, role: String) -> Dictionary:
 			var price := int(_property(cursor, "value", _property(data, "value", 0)))
 			var result := _item_policy_data(data, price)
 			if role == "buy":
-				result["affordable"] = price <= _current_materials()
+				result["affordable"] = _can_afford_offer(price)
 				result["locked"] = bool(_property(cursor, "locked", false))
 			return result
 		cursor = cursor.get_parent()
@@ -1122,16 +1203,33 @@ func _effect_policy_data(effect) -> Dictionary:
 	return result
 
 
-func _current_materials() -> int:
+func _can_afford_offer(price: int) -> bool:
 	var observed_player = null
 	if _observed_player != null and is_instance_valid(_observed_player):
 		observed_player = _observed_player
 	var run_player_data = _run_player_data(RunData, observed_player)
-	return int(_first_property(
+	if _evaluation_only and _run_stat(RunData, run_player_data, "hp_shop") > 0:
+		# The game already quotes these prices in HP. Keep at least one.
+		return price < _run_stat(RunData, run_player_data, "stat_max_hp")
+	return price <= int(_first_property(
 		run_player_data,
 		["gold", "materials"],
 		_first_property(RunData, ["gold", "materials"], 0)
 	))
+
+
+func _run_stat(run_data, run_player_data, key: String) -> float:
+	# Current releases use integer keys per player. Calling get_stat with
+	# strings can return the last weapon's range for every single stat.
+	if _evaluation_only:
+		var effects = _property(run_player_data, "effects", {})
+		if typeof(effects) == TYPE_DICTIONARY:
+			var key_id := key.hash()
+			var value = effects.get(key_id, effects.get(str(key_id), effects.get(key, 0)))
+			if typeof(value) == TYPE_INT or typeof(value) == TYPE_REAL:
+				return float(value)
+		return 0.0
+	return float(run_data.call("get_stat", key))
 
 
 func _build_state_for_policy(run_data, run_player_data) -> Dictionary:
@@ -1160,8 +1258,8 @@ func _build_state_for_policy(run_data, run_player_data) -> Dictionary:
 	var stats := {}
 	if run_data != null and run_data.has_method("get_stat"):
 		for stat_key in BUILD_STAT_KEYS:
-			stats[stat_key] = float(run_data.call("get_stat", stat_key))
-	var character = _property(run_data, "current_character", null)
+			stats[stat_key] = _run_stat(run_data, run_player_data, stat_key)
+	var character = _property(run_player_data, "current_character", _property(run_data, "current_character", null))
 	return {
 		"character_id": str(_property(character, "my_id", "")),
 		"weapons": weapons,
@@ -1170,7 +1268,7 @@ func _build_state_for_policy(run_data, run_player_data) -> Dictionary:
 	}
 
 
-func _combat_summary(player, run_data) -> Dictionary:
+func _combat_summary(player, run_data, run_player_data) -> Dictionary:
 	if player == null:
 		return {}
 	var current_stats = _property(player, "current_stats", null)
@@ -1208,11 +1306,11 @@ func _combat_summary(player, run_data) -> Dictionary:
 	var attack_speed := 0.0
 	var speed_stat := 0.0
 	if run_data != null and run_data.has_method("get_stat"):
-		armor = float(run_data.call("get_stat", "stat_armor"))
-		attack_speed = float(run_data.call("get_stat", "stat_attack_speed"))
-		speed_stat = float(run_data.call("get_stat", "stat_speed"))
+		armor = _run_stat(run_data, run_player_data, "stat_armor")
+		attack_speed = _run_stat(run_data, run_player_data, "stat_attack_speed")
+		speed_stat = _run_stat(run_data, run_player_data, "stat_speed")
 	var move_speed := _player_move_speed(player, speed_stat)
-	var character = _property(run_data, "current_character", null)
+	var character = _property(run_player_data, "current_character", _property(run_data, "current_character", null))
 	return {
 		"character_id": str(_property(character, "my_id", "")),
 		"weapon_count": weapon_count,
@@ -1668,6 +1766,12 @@ func _collect_projectiles_recursive(
 
 
 func _looks_like_projectile(token: String) -> bool:
+	# Fallback discovery sees the entire scene. A shotgun, slingshot or
+	# shooting behavior is the source of a shot, never the flying object.
+	if token.find("res://weapons/") >= 0 or token.find("/attack_behaviors/") >= 0:
+		return false
+	if token.strip_edges().to_lower() in ["playerprojectiles", "enemyprojectiles", "projectiles"]:
+		return false
 	for term in [
 		"projectile", "enemy_bullet", "enemybullet", "bullet", "missile",
 		"shot", "orb", "fireball", "rocket", "laser"
@@ -2790,7 +2894,7 @@ func _send_hello() -> void:
 			"attack_indicators",
 			"full_arena_grid_v1",
 			"projectile_path_grid_v1",
-			"training_pause_v1",
+			"evaluation_no_retry_v1" if _evaluation_only else "training_pause_v1",
 			"configurable_state_rate",
 			"human_input_observation",
 			"manual_bookmarks_v1"

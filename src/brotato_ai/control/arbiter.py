@@ -159,6 +159,7 @@ class FinalActionArbiter:
         *,
         safety_shield: UnifiedHazardScorer,
         crowd_recovery_guard: CrowdRecoveryGuard,
+        trajectory_guard: bool = False,
     ):
         if crowd_recovery_guard.shield is not safety_shield:
             raise ValueError("crowd recovery must reuse the unified hazard scorer")
@@ -167,10 +168,13 @@ class FinalActionArbiter:
         self._idle_context = None
         self._idle_ms = 0.0
         self.safety_shield = safety_shield
+        self.trajectory_guard = trajectory_guard
+        self._orbit = None
         self.crowd_recovery_guard = crowd_recovery_guard
 
     def reset(self) -> None:
         self.enemy_forecast = EnemyForecast()
+        self._orbit = None
         self.crowd_recovery_guard.reset()
         self.material_tracker.reset()
         self._idle_context = None
@@ -279,7 +283,14 @@ class FinalActionArbiter:
         if snapshot.phase == "combat" and self.safety_shield.enabled and (threats or has_slash):
             final_action = _elite_escape(payload, threats, risks, final_action, previous_action)
         elite_override = final_action != before_escape
-        if elite_override:
+        before_guard = final_action
+        if self.trajectory_guard and snapshot.phase == "combat" and self.safety_shield.enabled:
+            from brotato_ai.control.trajectory import Orbit, avoid_contact
+            if self._orbit is None:
+                self._orbit = Orbit()
+            final_action = avoid_contact(payload, risks, final_action, previous_action, self._orbit)
+        trajectory_override = final_action != before_guard
+        if elite_override or trajectory_override:
             self._idle_context = None
             self._idle_ms = 0.0
         applied_risk = risks[final_action]
@@ -295,7 +306,9 @@ class FinalActionArbiter:
         )
         recovery_active = self.crowd_recovery_guard.active
         source = (
-            "elite_escape"
+            "trajectory_escape"
+            if trajectory_override
+            else "elite_escape"
             if elite_override
             else "idle_escape"
             if idle_override

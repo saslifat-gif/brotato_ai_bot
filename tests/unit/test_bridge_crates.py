@@ -12,7 +12,7 @@ var _property_name_cache = {}
 class Crate:
     extends PanelContainer
     var _item_data = {"my_id": "item_hourglass", "name": "ITEM_HOURGLASS"}
-func _current_materials(): return 500
+func _can_afford_offer(price): return price <= 500
 func _effect_policy_data(e): return {}
 func _initialize():
     var box = Crate.new()

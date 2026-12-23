@@ -1,0 +1,268 @@
+"""Play one fresh Danger 5 run. Record only native wave transitions and wins."""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import time
+import traceback
+import zipfile
+from collections import Counter, deque
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from brotato_ai.training.checkpoints import load_temporal_checkpoint
+from v4.config import load_config
+from v4.d5_loadout import LABEL, WELL_ROUNDED, check_opening
+from v4.d5_menu import D5Menu, snapshot, validate
+from v4.practice.economy import EconomyVectorizer
+from v4.env.brotato_api_env import BrotatoApiEnv
+from v4.reward import ApiRewardEngine
+
+ROOT = Path(__file__).resolve().parents[1]
+WEIGHTS = {"frozen": "horde_baseline.zip", "horde": "horde_final.zip", "boss": "boss_final.zip"}
+
+
+def targets(state):
+    return [enemy.get("id", "unknown") for enemy in state.get("enemies", ())
+            if not enemy.get("dead") and any(enemy.get(k) for k in ("is_boss", "is_elite", "boss_roster"))]
+
+
+def save(path, payload):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=True, indent=2, default=str), encoding="utf8")
+    tmp.replace(path)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def record_sources(output, profile, files):
+    """Retain the actual Python sources and the bridge staged for this game."""
+    src = output/"source"
+    src.mkdir()
+    staged = profile.resolve().parents[1]/"steamapps"/"common"/"Brotato"/"mods"
+    packages = list(staged.glob("Lifat-BrotatoRLBridge-*.zip"))
+    hashes = {}
+    for name in files:
+        path = ROOT/name
+        content = path.read_bytes()
+        if name.startswith("v4/mod/") and len(packages) == 1:
+            with zipfile.ZipFile(packages[0]) as package:
+                content = package.read("mods-unpacked/Lifat-BrotatoRLBridge/" + path.name)
+        (src/path.name).write_bytes(content)
+        hashes[name] = hashlib.sha256(content).hexdigest()
+    return hashes
+
+
+def num(state):
+    return int(state["wave"]["number"])
+
+
+def compact(state, action, info):
+    base = {k: state.get(k) for k in ("tick", "published_at_ms", "wave", "player", "arena",
+                                      "enemies", "projectiles", "attack_indicators", "pickups",
+                                      "combat", "counters", "projectile_paths")}
+    base.update(requested=action, applied=int(info["applied_action"]), source=info["hazard_source"])
+    return base
+
+
+def play(env, menu, policies, output):
+    print("Waiting for a fresh wave 1", flush=True)
+    obs, meta = env.reset()
+    initial = env.last_state
+    if menu.pick_character:
+        if not menu.starts:
+            raise ValueError("Wait for the bot to select a weapon for the chosen character")
+        path = output/"settings.json"
+        settings = json.loads(path.read_bytes())
+        settings["character"] = menu.character
+        save(path, settings)
+    check_opening(initial.get("combat", {}), menu.character)
+    if (num(initial) != 1 or initial["phase"] != "combat"
+            or initial["wave"]["time_left"] < initial["wave"]["duration"] - 3
+            or bool(menu.restart) != bool(menu.started)):
+        raise RuntimeError("Only a new run from the difficulty screen or full restart can count")
+    save(output / "opening.json", dict(wave=initial["wave"], player=initial["player"],
+         combat=initial["combat"], counters=initial["counters"], session=initial.get("session"),
+         bridge=env.server.last_hello, start_ui=meta["ui_sent"], selections=menu.starts))
+    start = time.time()
+    results = []
+    branches = Counter()
+    last = 0
+    cur = None
+    recent = deque(maxlen=12)
+    first_frame_ms = None
+    with (output/"waves.jsonl").open("w", encoding="utf8", buffering=1) as waves, \
+            gzip.open(output/"hits.jsonl.gz", "wt", compresslevel=1) as hits, \
+            gzip.open(output/"samples.jsonl.gz", "wt", compresslevel=1) as samples:
+        while True:
+            s = env.last_state
+            n, hp = num(s), s["player"]["health"]
+            timer = s["wave"]["time_left"]
+            cash = s["counters"]["materials"]
+            names = targets(s)
+            kind = "boss" if names else "horde" if s["wave"].get("is_horde") else "frozen"
+            if not cur:
+                if n != len(results)+1:
+                    raise RuntimeError("Nonconsecutive waves")
+                recent.clear()
+                first_frame_ms = s["published_at_ms"]
+                cur = dict(wave=n, steps=0, start_hp=hp, start_cash=cash, low_hp=hp, damage=0,
+                           hits=0, idle=0, overrides=0, names=[], horde=s["wave"].get("is_horde"),
+                           duration=s["wave"]["duration"])
+                print("Wave", n, "HP", hp, "materials", cash, flush=True)
+            menu.hp = s["player"]["max_health"]
+            cur.update(steps=cur["steps"]+1, kills=s["counters"]["kills"], cash=cash,
+                       hp=hp, max_hp=menu.hp, low_hp=min(cur["low_hp"], hp),
+                       time_left=round(timer, 2), names=sorted(set(cur["names"]+names)))
+            branches[kind] += 1
+            if time.time()-last > 2:
+                save(output/"status.json", dict(elapsed=round(time.time()-start), current=cur,
+                    steps=branches, last_build=menu.builds.get(n-1)))
+                last = time.time()
+            action = int(policies[kind].predict(obs, deterministic=False)[0].item())
+            obs, _, done, truncated, info = env.step(action)
+            after = env.last_state
+            cur["overrides"] += int(info["safety_overridden"])
+            cur["idle"] += int(info["applied_action"] == 0)
+            frame = compact(s, action, info)
+            recent.append(frame)
+            if cur["steps"] % 12 == 1:
+                print(json.dumps(frame, separators=(",", ":")), file=samples)
+            dead, victory = bool(after.get("dead")), bool(after.get("victory"))
+            if num(after) == n and not victory:
+                lost = hp if dead else hp-after["player"]["health"]
+                if lost > 0 and (dead or after["phase"] == "combat"):
+                    cur["damage"] += lost
+                    cur["hits"] += 1
+                    print("Hit", n, round(timer, 2), hp, "->", hp-lost, info["hazard_source"], flush=True)
+                    print(json.dumps(dict(lost=lost, frames=list(recent)), separators=(",", ":")), file=hits)
+                    hits.flush()
+            if not (done or truncated or num(after) != n):
+                continue
+            if not done and not truncated and num(after) == n+1 and n < 20:
+                build = snapshot(menu.run_path, n) or menu.builds.get(n)
+                if build is None:
+                    raise RuntimeError("Cannot verify the last completed shop")
+                validate(build, menu.character)
+                menu.builds[n] = build
+                save(output/"builds.json", menu.builds)
+                outcome = "cleared"
+            elif victory and not dead and n == 20 and len(results) == 19:
+                outcome = "victory"
+            elif dead:
+                outcome = "death"
+                cur.update(hp=0, low_hp=0)
+            else:
+                outcome = "interrupted"
+            # On a double boss kill, the game resets the wave timer to
+            # 0.1 seconds. Preserve the combat clock separately.
+            cur.update(outcome=outcome, elapsed=round(time.time()-start, 1),
+                       combat_seconds=round((s["published_at_ms"] - first_frame_ms) / 1000, 3))
+            print(json.dumps(cur), file=waves)
+            print("Result", cur, flush=True)
+            results.append(cur)
+            if outcome == "cleared":
+                last = 0
+                cur = None
+                continue
+            save(output/"terminal.json", after)
+            save(output/"commands.json", menu.commands)
+            save(output/"status.json", dict(elapsed=cur["elapsed"], current=cur,
+                 steps=branches, last_build=menu.builds.get(n-1), outcome=outcome))
+            native = menu.run_path.with_name("log.txt")
+            if native.is_file():
+                # The bridge can publish a terminal state a few frames before
+                # the game flushes the corresponding text entry.
+                marker = b"is_run_won" if victory else b"is_run_lost"
+                deadline = time.monotonic() + 5
+                while True:
+                    raw = native.read_bytes()
+                    if marker in raw.rsplit(b"--Run Data end--", 1)[-1] or time.monotonic() >= deadline:
+                        break
+                    time.sleep(.1)
+                (output/"native.log").write_bytes(raw)
+            save(output/"finish.json", dict(outcome=outcome, wave=n, native_victory=victory,
+                 native_dead=dead, phase=after["phase"], verified_shops=len(menu.builds),
+                 elapsed=cur["elapsed"], policy_steps=branches, waves=results))
+            return outcome
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", required=True, type=Path, help="Brotato user data directory")
+    parser.add_argument("--models", type=Path, default=ROOT/"models/online-learning-20261216-222804-horde-boss-upaiozuf")
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--character", choices=tuple(LABEL), default=WELL_ROUNDED)
+    start_mode = parser.add_mutually_exclusive_group()
+    start_mode.add_argument("--restart", action="store_true", help="Press native full Restart once from a defeat")
+    start_mode.add_argument("--auto-start", action="store_true", help="Select the fresh game loadout")
+    start_mode.add_argument("--from-difficulty", action="store_true", help="Check a manual loadout and select Danger 5")
+    start_mode.add_argument("--from-weapon", action="store_true", help="Check the character and select weapon and Danger 5")
+    start_mode.add_argument("--pick-character", action="store_true", help="Wait for a player to pick a supported character")
+    parser.add_argument("--no-trajectory", action="store_true", help="Use the original combat arbitration")
+    parser.add_argument("--check", action="store_true", help="Validate checkpoint loading without connecting")
+    parser.add_argument("--seed", type=int, default=23, help="Policy sampling only. Does not set game RNG.")
+    args = parser.parse_args()
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    torch.manual_seed(args.seed)
+    output = args.output.resolve()
+    output.mkdir(exist_ok=False, parents=True)
+    settings_path, = args.profile.glob("765*/settings.json")
+    settings = json.loads(settings_path.read_bytes())["settings"]
+    if (settings["retry_wave"] or settings["endless_mode_toggled"] or settings["coop_mode_toggled"]
+            or settings["enemy_scaling"] != {"health": 1, "damage": 1, "speed": 1}):
+        raise RuntimeError("Use standard scaling, solo mode, Endless off, Retry wave off")
+    cfg = load_config(dict(BROTATO_V4_RESET_TIMEOUT="240", BROTATO_V4_STATE_TIMEOUT="30",
+         BROTATO_V4_AUTOMATE_MENUS="1", BROTATO_V4_SAFETY_SHIELD="1", BROTATO_V4_LATE_WAVE_FOCUS="1",
+         BROTATO_V4_UI_DATASET="off", BROTATO_V4_COMBAT_DATASET="off", BROTATO_V4_POLICY_MODE="HANDCRAFTED"))
+    vectorizer = EconomyVectorizer()
+    models = {}
+    for k, name in WEIGHTS.items():
+        model = load_temporal_checkpoint(str(args.models/name), device="cpu")
+        model.policy.set_training_mode(False)
+        model.predict(np.zeros(vectorizer.observation_size, np.float32), deterministic=False)
+        models[k] = model
+    save(output/"settings.json", dict(settings={k: settings[k] for k in
+         ("enemy_scaling", "retry_wave", "coop_mode_toggled", "endless_mode_toggled", "version")},
+         seed=args.seed, character=args.character, restart=args.restart, auto_start=args.auto_start,
+         from_difficulty=args.from_difficulty, from_weapon=args.from_weapon or args.pick_character,
+         pick_character=args.pick_character,
+         trajectory=not args.no_trajectory,
+         weights={k:digest(args.models/v) for k,v in WEIGHTS.items()},
+         code=record_sources(output, args.profile, ("v4/danger5.py", "v4/d5_menu.py", "v4/d5_loadout.py",
+                                           "v4/practice/economy.py",
+                                           "src/brotato_ai/domain/decisions.py",
+                                           "v4/mod/Lifat-BrotatoRLBridge/bridge.gd",
+                                           "v4/mod/Lifat-BrotatoRLBridge/manifest.json",
+                                           "src/brotato_ai/ui/demon_axe.py",
+                                           "src/brotato_ai/ui/entrepreneur.py",
+                                           "src/brotato_ai/ui/smg_survival.py", "src/brotato_ai/control/arbiter.py",
+                                           "src/brotato_ai/control/trajectory.py"))))
+    if args.check:
+        print("Check OK", vectorizer.observation_size)
+        return
+    env = BrotatoApiEnv(cfg, vectorizer=vectorizer, state_hz=24)
+    env.decision_pipeline.trajectory_guard = not args.no_trajectory
+    menu = D5Menu(settings_path.with_name("run_v3_2.json"), output, restart=args.restart,
+                  auto_start=args.auto_start, from_difficulty=args.from_difficulty,
+                  from_weapon=args.from_weapon, pick_character=args.pick_character, character=args.character)
+    env.ui_controller = menu
+    env.reward_engine = ApiRewardEngine(late_wave_focus=True)
+    try:
+        play(env, menu, models, output)
+    except Exception:
+        save(output/"error.json", dict(error=traceback.format_exc(), commands=menu.commands))
+        raise
+    finally:
+        env.close()
+
+
+if __name__ == "__main__":
+    main()
