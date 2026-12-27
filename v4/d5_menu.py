@@ -9,8 +9,9 @@ from pathlib import Path
 from brotato_ai.ui.smg_survival import Build, SPECIAL, STATS, reroll_fee, stat_changes
 from brotato_ai.ui.demon_axe import DemonBuild
 from brotato_ai.ui.entrepreneur import ShotgunBuild
-from v4.d5_loadout import (DEMON, ENTREPRENEUR, LABEL, RANGER, WELL_ROUNDED, opening_health,
-                           pistol_action, starting_choice, starting_guns, valid_inventory, weapon_label)
+from brotato_ai.ui.roster import PROFILES, RosterBuild, family, main_stat, preferred
+from v4.d5_loadout import (DEMON, ENTREPRENEUR, LABEL, PICKER, PISTOL, RANGER, WELL_ROUNDED, native_choice, opening_health,
+                           check_display, pistol_action, starting_choice, starting_guns, valid_inventory, weapon_label)
 from v4.ui_automation import AutoUiController, UiAutomationResult, available_actions, ui_action_message
 
 
@@ -21,8 +22,9 @@ def effect_id(name):
     return str(value)
 
 
-EFFECT_IDS = {name: effect_id("stat_" + name if name in STATS else name)
-              for name in STATS + SPECIAL}
+BUILD_STATS = STATS + ("engineering", "elemental_damage")
+EFFECT_IDS = {name: effect_id("stat_" + name if name in BUILD_STATS else name)
+              for name in BUILD_STATS + SPECIAL}
 
 
 def snapshot(path: Path, wave, cash=None):
@@ -72,7 +74,7 @@ def label(action, source, score=0):
 
 class D5Menu(AutoUiController):
     def __init__(self, run_path, output, *, character=WELL_ROUNDED, restart=False, auto_start=False,
-                 from_difficulty=False, from_weapon=False, pick_character=False):
+                 from_difficulty=False, from_weapon=False, pick_character=False, require_borderless=False):
         super().__init__(build_profile="ranged_sustain", decision_log_path=output/"shop.jsonl")
         self.run_path = run_path
         self.output = output
@@ -80,9 +82,11 @@ class D5Menu(AutoUiController):
         self.started = False
         self.select_profile(character)
         self.pick_character = pick_character
+        self.require_borderless = require_borderless
         self.opened_pistol = False
         self.recycled_pistol = False
         self.inventory_views = {}
+        self.setup_views = {}
         self.locks = set()
         self.rejected = set()
         self.upgrade_rolls = 0
@@ -95,7 +99,7 @@ class D5Menu(AutoUiController):
     def select_profile(self, character):
         self.character = character
         self.stats = Counter(range=60) if character == RANGER else Counter(speed=5, max_hp=5, harvesting=8)
-        if character in (DEMON, ENTREPRENEUR):
+        if character in (DEMON, ENTREPRENEUR) or character in PROFILES:
             self.stats = Counter(max_hp=10)
         self.hp = opening_health(character)
 
@@ -106,8 +110,31 @@ class D5Menu(AutoUiController):
         character = self.character
         if self.pick_character and not self.starts:
             character = build.get("character_id")
-            if character not in LABEL:
+            if character not in PICKER:
                 return None
+        scene = state.get("scene")
+        if character in PROFILES and step >= 2:
+            if build.get("character_id") != character:
+                return None
+            if scene == "DifficultySelection":
+                return native_choice(controls, 3, "difficulty_5")
+            if scene == "WeaponSelection":
+                offered = [c["item"] for c in controls if c.get("button") and c.get("enabled")
+                           and family(c.get("item") or "")]
+                picks = [s["selection"] for s in self.starts if s["selection"].startswith("weapon_")]
+                target = preferred(character, offered, picks)
+                if target and len(picks) < 12:
+                    return native_choice(controls, 2, target)
+            return None
+        # In 1.2 Ranger selects a second weapon on the same grid.
+        if character == RANGER and step >= 3 and build.get("character_id") == RANGER:
+            extra = any(e.get("key") == "extra_starting_weapon_choices" and e.get("value", 0) > 0
+                        for i in build.get("items", []) for e in i.get("effects", []))
+            if scene == "WeaponSelection" and step == 3 and self.starts and extra:
+                return (native_choice(controls, 2, "weapon_smg_1")
+                        or native_choice(controls, 2, PISTOL))
+            if scene == "DifficultySelection" and step == 4:
+                return native_choice(controls, 3, "difficulty_5")
         choice = starting_choice(controls, step, character)
         if choice and self.setup_offset:
             weapons = [g["id"] for g in build.get("weapons", ())]
@@ -128,6 +155,7 @@ class D5Menu(AutoUiController):
             validate(saved, self.character)
             self.builds[wave] = saved
             self.stats = Counter(saved["stats"])
+            self.stats["level"] = saved["level"]
         return saved
 
     def sync_live_stats(self, state):
@@ -145,6 +173,9 @@ class D5Menu(AutoUiController):
         # Keep the special effects such as piercing from the last snapshot.
         for key, value in current.items():
             self.stats[key] = value
+        for key in ("engineering", "elemental_damage"):
+            if isinstance(raw.get("stat_"+key), (int, float)):
+                self.stats[key] = raw["stat_"+key]
         self.hp = current["max_hp"]
 
     def choose_trade(self, state):
@@ -165,7 +196,11 @@ class D5Menu(AutoUiController):
         entrepreneur = self.character == ENTREPRENEUR
         profile = {DEMON: DemonBuild, ENTREPRENEUR: ShotgunBuild}.get(self.character, Build)
         guns = tuple(profile.weapon_tier(g["id"]) for g in state["build"].get("weapons", ()))
-        build = profile(w, guns, self.stats, items, self.hp)
+        if self.character in PROFILES:
+            build = RosterBuild.from_state(self.character, w, self.stats, items, self.hp, state["build"])
+            guns = build.guns
+        else:
+            build = profile(w, guns, self.stats, items, self.hp)
         actions = state["ui"]["actions"]
         roll = available_actions(state, "reroll")
         if phase == "item_found":
@@ -187,11 +222,11 @@ class D5Menu(AutoUiController):
             target = (5.5 if w < 4 else 6.8) + 3 * tier
             if demon:
                 target = 8 + 2.3 * tier
-            elif w < 10 and self.stats["ranged_damage"] < 1.25*w:
+            elif w < 10 and self.stats["ranged_damage"] < 1.25*w and self.character not in PROFILES:
                 target += 4
             target = min(14, target)
             upgrade = best["choice"]
-            if (upgrade["id"].startswith("upgrade_ranged_damage")
+            if ((self.character not in PROFILES and upgrade["id"].startswith("upgrade_ranged_damage"))
                     or (w >= 11 and (stat_changes(upgrade)["percent_damage"] >= 10
                                      or stat_changes(upgrade)["attack_speed"] >= 10))):
                 target = 0
@@ -220,6 +255,8 @@ class D5Menu(AutoUiController):
                 break
             if action["enabled"] and c.get("affordable") and 0 <= c["price"] <= (self.hp if demon else cash):
                 policy = {DEMON: "ghost_axe", ENTREPRENEUR: "shotgun"}.get(self.character, "smg_build")
+                if self.character in PROFILES:
+                    policy = "roster"
                 return label(action, policy, value)
             if (w < 19 and locked < 2 and not c.get("locked") and cash < c["price"]
                     and value >= 10 and slot(action["id"]) in locks
@@ -237,7 +274,12 @@ class D5Menu(AutoUiController):
             if roll and self._shop_rerolls < 12 and build.allow_roll(cash, fee, self._shop_rerolls):
                 return label(roll[0], "shop_refresh", fee)
             return next(iter(available_actions(state, "next_wave")), None)
-        reserve = 19 + 3*w if len(guns) < 6 else (21 + 3*w if w < 6 else 15 + 4*w)
+        slots = build.slots if self.character in PROFILES else 6
+        reserve = 19 + 3*w if len(guns) < slots else (21 + 3*w if w < 6 else 15 + 4*w)
+        if self.character == "character_arms_dealer" and len(guns) < 4:
+            reserve = 12
+        if self.character in ("character_saver", "character_streamer") and 4 <= w < 16:
+            reserve += (w-3)*30
         if w == 19:
             reserve = 38
         if items["item_piggy_bank"] and 5 <= w <= 13 and len(guns) == 6:
@@ -245,16 +287,25 @@ class D5Menu(AutoUiController):
         # A Piggy Bank reserve pays off only if we survive the first elite
         # or horde. Look for an extra damage or armor offer before that wave.
         fee_fraction = .42 if w == 19 else .23
-        if 9 <= w <= 11 and len(guns) == 6 and (
-                self.stats["ranged_damage"] < 1.2*w or self.stats["armor"] < 3
-                or not (self.stats["piercing"] or self.stats["bounce"])):
-            reserve, fee_fraction = 42, .31
+        if 9 <= w <= 11 and len(guns) == 6:
+            defensive = self.character in ("character_saver", "character_streamer", "character_pacifist")
+            low_armor = self.stats["armor"] < 3 and self.character != "character_ghost"
+            ranged = self.character not in PROFILES or main_stat(self.character, build.weapons) == "ranged_damage"
+            low_firepower = ranged and (self.stats["ranged_damage"] < 1.2*w
+                                        or not (self.stats["piercing"] or self.stats["bounce"]))
+            if not defensive and (low_armor or low_firepower):
+                reserve, fee_fraction = 42, .31
         if (roll and self._shop_rerolls < 10 and (free or (
-                cash >= fee + reserve and (len(guns) < 6 or fee <= cash * fee_fraction)))):
+                cash >= fee + reserve and (len(guns) < slots or fee <= cash * fee_fraction)))):
             return label(roll[0], "shop_refresh", fee)
         return next(iter(available_actions(state, "next_wave")), None)
 
     def advance(self, server, state, sequence, timeout_sec, *, allow_restart=False):
+        if allow_restart and self.require_borderless:
+            hello = server.last_hello or {}
+            if not check_display(hello):
+                raise RuntimeError(f"Borderless screen check failed before setup: {hello.get('display')}")
+            print("Verified borderless", hello["display"], flush=True)
         observed, sent, confirmed = [], [], []
         start = time.monotonic()
         pending = None
@@ -280,6 +331,12 @@ class D5Menu(AutoUiController):
                     others = [a for a in ui["actions"] if a["id"] != action["id"]]
                     state = dict(state, ui=dict(ui, actions=others + [action]))
             if allow_restart and self.auto_start and phase == "menu" and now >= next_setup:
+                scene = state.get("scene", "")
+                options = [c["item"] for c in state.get("ui", {}).get("opening", ())
+                           if c.get("item") and c.get("enabled") and c.get("button")]
+                if options and len(options) > len(self.setup_views.get(scene, {}).get("options", ())):
+                    self.setup_views[scene] = dict(options=options, build=state.get("build", {}))
+                    (self.output/"options.json").write_text(json.dumps(self.setup_views, indent=2), encoding="utf8")
                 choice = self.next_setup_choice(state)
                 if choice:
                     sequence += 1
@@ -291,7 +348,7 @@ class D5Menu(AutoUiController):
                     notice = False
                 elif now > next_setup + 5 and not notice:
                     if self.pick_character and not self.starts:
-                        print("Choose Start and a supported character: " + ", ".join(LABEL.values()), flush=True)
+                        print("Choose Start and a supported character: " + ", ".join(LABEL[c] for c in LABEL if c in PICKER), flush=True)
                     else:
                         print(f"Waiting for {LABEL[self.character]}, {weapon_label(self.character)}, Danger 5 in Crash Zone. "
                               "Finish selecting the loadout in the game.", flush=True)

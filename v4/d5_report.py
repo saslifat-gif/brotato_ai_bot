@@ -6,6 +6,7 @@ from html import escape
 import json
 from pathlib import Path
 
+from brotato_ai.ui.roster import PROFILES, main_stat
 from v4.d5_loadout import DEMON, PISTOL, RANGER, WELL_ROUNDED, starting_guns, weapon_label
 
 
@@ -60,16 +61,24 @@ def render(directory: Path, summary: dict) -> str:
     builds = json.loads((directory / "builds.json").read_bytes()) if summary["verified_shops"] else {}
     settings = json.loads((directory / "settings.json").read_bytes())
     character = settings.get("character", WELL_ROUNDED)
-    weapon = weapon_label(character)
+    roster = character in PROFILES
+    opening = json.loads((directory/"opening.json").read_bytes()).get("difficulty_build", {}) if roster or character == RANGER else {}
+    equipment = [w["id"] for w in opening.get("weapons", [])] if opening else starting_guns(character)
+    weapon = escape(weapon_label(character, equipment))
+    starter = "2 × SMG" if equipment == ["weapon_smg_1"]*2 else weapon
+    screen = summary.get("display", {}).get("screen")
+    display = f" · Borderless {screen[0]} × {screen[1]}" if screen else ""
     currency = "max HP" if character == DEMON else "materials"
-    flat_stat = "Melee" if character == DEMON else "Ranged"
-    legend = " P marks the starting pistol." if character == RANGER else ""
+    stat = main_stat(character, equipment) if roster else ("melee_damage" if character == DEMON else "ranged_damage")
+    flat_stat = stat.removesuffix("_damage").title()
+    legend = " P marks the starting pistol." if character == RANGER and PISTOL in equipment else ""
     rows, shops = [], []
     decisions = trades(directory / "shop.jsonl")
     for w in finish["waves"]:
         n = w["wave"]
-        b = builds.get(str(n-1), {"weapons": starting_guns(character),
-                                  "stats": {"speed": 5 if character == WELL_ROUNDED else 0}})
+        base_stats = {k.removeprefix("stat_"): v for k, v in opening.get("stats", {}).items()}
+        b = builds.get(str(n-1), {"weapons": equipment,
+                                  "stats": base_stats or {"speed": 5 if character == WELL_ROUNDED else 0}})
         stats = b["stats"]
         encounter = ", ".join(i.removeprefix("boss_").replace("_", " ").title() for i in w["names"])
         name = escape(encounter or ("Horde" if w["horde"] else "Standard"))
@@ -77,14 +86,15 @@ def render(directory: Path, summary: dict) -> str:
         after = builds.get(str(n), {}).get("elites_killed")
         if encounter and n < 20 and before is not None and after is not None:
             name += " · defeated" if after > before else " · survived"
-        guns = "".join(f'<span class="tier t{t}">{t}</span>'
-                       for t in sorted(x[-1] for x in b["weapons"] if x != PISTOL))
-        if PISTOL in b["weapons"]:
+        guns = "".join(f'<span class="tier t{x[-1]}" title="{escape(x)}">{x[-1]}</span>'
+                       for x in sorted(b["weapons"], key=lambda x: x[-1])
+                       if character != RANGER or x != PISTOL)
+        if character == RANGER and PISTOL in b["weapons"]:
             guns += ' <span class="tier" title="Starting pistol">P</span>'
         hp = w["low_hp"]
         pct = min(100., 100 * hp / max(1, w["max_hp"]))
         bar = f'<i class="bar{" warn" if pct < 50 else ""}"><span style="width:{pct:.1f}%"></span></i>'
-        numbers = (w["hits"], stats.get(flat_stat.lower()+"_damage", 0), stats.get("percent_damage", 0),
+        numbers = (w["hits"], stats.get(stat, 0), stats.get("percent_damage", 0),
                    stats.get("attack_speed", 0), stats.get("armor", 0), stats.get("lifesteal", 0),
                    stats.get("speed", 0))
         rows.append(f'<tr><td>{n:02}</td><td>{name}</td><td>{guns}</td>'
@@ -101,7 +111,7 @@ def render(directory: Path, summary: dict) -> str:
                ("Run time", f"{secs//60}:{secs%60:02}"), ("HP at finish", f'{last["hp"]:g} / {last["max_hp"]:g}'))
     cards = "".join(f"<div><strong>{v}</strong>{k}</div>" for k, v in metrics)
     title = f'{outcome} on wave {summary["wave"]}'
-    control = ("Automatic start from the title screen" if len(summary.get("startup_selections", [])) == 4
+    control = ("Title screen start" if summary.get("startup_selections", [])[:1] == ["start"]
                else "Bot chose the weapon and difficulty" if settings.get("from_weapon")
                else "Full restart from results" if settings["restart"]
                else "Fresh start from difficulty selection")
@@ -128,11 +138,11 @@ def render(directory: Path, summary: dict) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Brotato · Danger 5 · {title}</title><style>{STYLE}</style>
 <body><header><small>BROTATO &nbsp; / &nbsp; CRASH ZONE &nbsp; / &nbsp; DANGER 5</small>
-<h1>{title}</h1><p>{escape(summary["character"])} · {weapon} · Solo · Standard enemy HP, speed and damage · Endless off</p></header>
+<h1>{title}</h1><p>{escape(summary["character"])} · {starter} · Solo · Standard enemy HP, speed and damage · Endless off{display}</p></header>
 <section>{cards}</section>{ending}{damage}
 <h2>Combat and build</h2><p>Each row shows the equipped tiers and base stats entering combat.
 The bar shows the lowest observed HP as a share of maximum HP during the wave.{legend}</p>
-<div class="wrap"><table><thead><tr><th>Wave</th><th>Encounter</th><th>{weapon} tiers</th><th>Min / max HP</th>
+<div class="wrap"><table><thead><tr><th>Wave</th><th>Encounter</th><th>{"Weapon" if roster else weapon} tiers</th><th>Min / max HP</th>
 <th>Hits</th><th>{flat_stat}</th><th>Damage %</th><th>Atk speed %</th><th>Armor</th><th>Steal %</th><th>Speed %</th>
 </tr></thead><tbody>{"".join(rows)}</tbody></table></div>
 <h2>Between waves</h2><p>Expand a wave to inspect upgrades, crate decisions and purchase requests.

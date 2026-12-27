@@ -23,7 +23,14 @@ then Danger 5 in the Crash Zone.
 | [play_danger5_entrepreneur.bat](../play_danger5_entrepreneur.bat) | `-Character Entrepreneur` | Entrepreneur (企业家) with Double Barrel Shotgun (双管霰弹枪) |
 | [play_danger5_demon.bat](../play_danger5_demon.bat) | `-Character Demon` | Demon (恶魔) with Ghost Axe (幽魂斧) |
 | [play_danger5.bat](../play_danger5.bat) | `-Character WellRounded` (default) | Well-Rounded (全能者) with SMG (冲锋枪) |
-| [play_danger5_ranger.bat](../play_danger5_ranger.bat) | `-Character Ranger` | Ranger (游侠) with SMG (冲锋枪) |
+| [play_danger5_ranger.bat](../play_danger5_ranger.bat) | `-Character Ranger` | Ranger (游侠) with two SMGs when the game offers two picks |
+
+For the rest of the roster, use the character ID from
+[the roster file](../src/brotato_ai/ui/roster.py) with the `character_`
+prefix. For example, `play_danger5.bat -Character character_brawler -Borderless`
+starts Brawler in a borderless window. These characters use automatic setup.
+The bot chooses from the available weapon cells, including any extra picks,
+and records the inventory on the Danger 5 screen.
 
 For an in-game character pick, use [play_danger5_pick.bat](../play_danger5_pick.bat)
 or `play_danger5.bat -PickCharacter`. Choose Start and any character in the table.
@@ -40,7 +47,11 @@ buying, locks, rerolls and all 19 transitions are controlled by the bot.
 The runner stops at the first victory or defeat. It never retries a wave.
 On this version of the game, confirm the defeat dialog to reach the results.
 
-The launcher requests windowed play with game audio disabled. It creates a
+The default is a 1280 × 720 window with game audio disabled. Use
+`-Fullscreen` for fullscreen or `-Borderless` for a window covering the
+monitor. The latter checks the window style, dimensions and position against
+the monitor before choosing Start and records them in `opening.json`.
+The display option applies to this launch only. The launcher creates a
 new directory under `models/danger5-<timestamp>` with a separate game profile
 and a local mod directory. It copies the unlock save and adjusted settings.
 It leaves the player's ongoing run behind and gives the launched process its
@@ -99,12 +110,35 @@ health reserve. Materials pay for rerolls and feed the character's end-of-wave
 HP conversion. The reserve only limits purchases. Actual HP may be lower.
 
 The SMG policy values six weapons early, then flat ranged damage, fire rate,
-piercing, mobility, healing and defense. Ranger also starts with a pistol.
-The bot looks for that pistol in the inventory and attempts to recycle it
-through the native weapon dialog. Its bounded rerolls and locks use the
+piercing, mobility, healing and defense. Ranger selects a second SMG if
+the game grants another pick. If the starting inventory contains a pistol,
+the bot attempts to recycle it through the native weapon dialog.
+Its bounded rerolls and locks use the
 game's actual buttons. It reads matching autosave data for current stats and
 audit records. The regular training and manual demonstration entry points
 keep their original behavior.
+
+## Play a short series
+
+Use a separate results folder for each series. For example, start the first
+game from the project directory with
+`play_danger5.bat -Borderless -Character character_brawler -ResultsDir models\series\brawler`.
+Once wave 1 starts, a second terminal in the same checkout can follow the
+game. Set `$profilePath` to the `profile\Brotato` folder under the isolated
+run directory printed by the launcher.
+
+```powershell
+$env:PYTHONPATH = "src;."
+python -m v4.d5_series --profile $profilePath --previous models/series/brawler --wait-for-result --report reports/series crazy mage chunky
+```
+
+The driver waits for the first verified result and uses the same game
+window for each new character. It checks the display before starting a
+new game. A file named `stop-after-match` in the series directory pauses
+the series after the current game. The driver exits and leaves the game
+on the results screen. To continue in that window, remove the pause file,
+use the last verified game as `--previous`, and list the remaining
+characters. The series index and CSV stay in the report directory.
 
 ## Read the result
 

@@ -19,12 +19,25 @@ class ShotgunBuild(Build):
         # The character gains extra harvesting and half the usual bonus
         # to % damage. Shotgun pellets already have penetration.
         future = min(1., max(0., (16 - self.wave)/10))
-        value += d["harvesting"] * (2.55 if self.stats["harvesting"] < 85 else 1.25) * future
+        # Keep the opening economy, then cover the extra time between
+        # shotgun volleys. A tier III armor upgrade can save several hits.
+        harvest = 2.55 if self.wave <= 4 else 1.35
+        if self.stats["harvesting"] >= 55:
+            harvest = .45
+        value += d["harvesting"] * harvest * future
         value -= .62 * max(0, d["percent_damage"])
-        value += .46 * d["attack_speed"] + .22 * d["crit_chance"]
-        value += .13 * d["range"] if self.stats["range"] < 70 else 0
+        value += (.98 if self.stats["attack_speed"] < 40 else .46) * d["attack_speed"]
+        value += .22 * d["crit_chance"]
+        if self.wave >= 4:
+            if self.stats["armor"] < min(12, self.wave - 1):
+                value += (2.6 if self.wave <= 7 else 1.4) * d["armor"]
+            if self.hp < min(72, 12 + 3*self.wave):
+                value += (1.25 if self.wave <= 7 else .63) * d["max_hp"]
+            if self.stats["speed"] < 16:
+                value += .6 * d["speed"]
+        value += .08 * d["range"] if self.stats["range"] < 70 else 0
         if d["piercing"] > 0 and not self.stats["piercing"]:
-            value -= 37.
+            value -= 45.
         name = choice.get("id", "")
         if name in {"item_piggy_bank", "item_padding"}:
             return -1000
@@ -32,6 +45,8 @@ class ShotgunBuild(Build):
             value -= 1.1 * (19-self.wave)
         if name == "item_ricochet":
             value += 9
+        if name in {"item_cute_monkey", "item_ugly_tooth", "item_snail"}:
+            value += 8
         return value
 
     def buy_priority(self, choice, cash):
@@ -48,5 +63,9 @@ class ShotgunBuild(Build):
                     and cash-price < 16 + 2*self.wave):
                 return 0.
         if self.wave < 19 and price > .64 * cash and cash >= 35 + 4*self.wave and value < 9:
+            return 0.
+        # Low-impact items can consume the budget for the next gun. Once
+        # the last affordable reroll is near, spend any remaining balance.
+        if self.wave < 19 and cash >= 35 + 4*self.wave and value < .16 * price / (1 + .08*self.wave):
             return 0.
         return value / (1 + price / (48 + 6*self.wave))

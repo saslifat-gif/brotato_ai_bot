@@ -1,4 +1,5 @@
 """Native opening options shared by the game controller and the match audit."""
+from brotato_ai.ui.roster import PROFILES, family, inventory_ok
 
 WELL_ROUNDED = "character_well_rounded"
 RANGER = "character_ranger"
@@ -9,22 +10,45 @@ SHOTGUN = "weapon_double_barrel_shotgun_1"
 PISTOL = "weapon_pistol_1"
 LABEL = {WELL_ROUNDED: "Well-Rounded", RANGER: "Ranger", DEMON: "Demon",
          ENTREPRENEUR: "Entrepreneur"}
+PICKER = frozenset(LABEL)
+LABEL.update({c: c.removeprefix("character_").replace("_", " ").title() for c in PROFILES})
+LABEL["character_one_arm"] = "One-Armed"
 START_SCENES = ("TitleScreen", "CharacterSelection", "WeaponSelection", "DifficultySelection")
+
+
+def check_display(hello):
+    """Read the actual engine window and monitor bounds from this connection."""
+    layout = hello.get("display") or {}
+    window, position = layout.get("window"), layout.get("position")
+
+    def pair(v):
+        return (isinstance(v, list) and len(v) == 2
+                and all(type(n) in (int, float) and float(n).is_integer() for n in v))
+
+    return (layout.get("borderless") is True and layout.get("fullscreen") is False
+            and pair(window) and min(window) > 0 and window == layout.get("screen")
+            and pair(position) and position == layout.get("origin"))
 
 
 def choices_for(character):
     if character not in LABEL:
         raise ValueError("Unsupported profile")
-    return ("start", character, starting_guns(character)[0], "difficulty_5")
+    return ("start", character, *starting_guns(character)[:1], "difficulty_5")
 
 
-def weapon_label(character):
+def weapon_label(character, weapons=None):
+    if character in PROFILES:
+        weapons = starting_guns(character) if weapons is None else weapons
+        labels = [family(w).replace("_", " ").title().replace("Smg", "SMG") for w in weapons]
+        return " + ".join(labels) if labels else "Unarmed"
     if character == ENTREPRENEUR:
         return "Double Barrel Shotgun"
     return "Ghost Axe" if character == DEMON else "SMG"
 
 
 def starting_guns(character):
+    if character in PROFILES:
+        return [f"weapon_{w}_1" for w in PROFILES[character].families[:1]]
     if character == ENTREPRENEUR:
         return [SHOTGUN]
     if character == DEMON:
@@ -33,24 +57,35 @@ def starting_guns(character):
 
 
 def opening_health(character):
-    if character in (DEMON, ENTREPRENEUR):
+    if character in (DEMON, ENTREPRENEUR) or character in PROFILES:
         return 10
     return 7 if character == RANGER else 15
 
 
-def check_opening(combat, character):
+def check_opening(combat, character, selected=None):
     """Leave control with the player if a different character or loadout was chosen."""
     observed = combat.get("character_id")
     if observed and observed != character:
         raise ValueError(f"Expected {LABEL[character]} but found {observed}")
     weapons = combat.get("weapons", ())
+    if character in PROFILES:
+        if observed != character or selected is None or not inventory_ok(character, selected):
+            raise ValueError("Missing or inconsistent roster opening")
+        ids = [family(w["id"]) or w["id"].removeprefix("weapon_") for w in weapons]
+        if sorted(ids) != sorted(map(family, selected)):
+            raise ValueError(f"Opening equipment differs from the difficulty screen: {ids}, {selected}")
+        return
     ids = [w.get("id", "").removesuffix("_1") for w in weapons]
     expected = [g.removesuffix("_1") for g in starting_guns(character)]
+    if character == RANGER and selected == ["weapon_smg_1"]*2:
+        expected = ["weapon_smg"]*2
     if ids and sorted(ids) != sorted(expected):
         raise ValueError(f"Unexpected starting weapons for {LABEL[character]}: {ids}")
 
 
 def valid_inventory(character, guns):
+    if character in PROFILES:
+        return inventory_ok(character, guns)
     prefix = starting_guns(character)[0][:-1]
     family = {f"{prefix}{i}" for i in range(1, 5)}
     return (character in LABEL and 1 <= len(guns) <= 6
@@ -64,7 +99,13 @@ def starting_choice(controls, step, character=WELL_ROUNDED):
     options = choices_for(character)
     if not 0 <= step < len(options):
         return None
-    expected = options[step]
+    return native_choice(controls, step, options[step])
+
+
+def native_choice(controls, step, expected):
+    """Validate a single choice against its scene and native inventory path."""
+    if step not in range(4):
+        return None
     eligible = []
     for c in controls:
         path = c.get("path", "")

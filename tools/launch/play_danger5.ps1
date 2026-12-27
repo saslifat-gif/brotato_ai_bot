@@ -8,13 +8,16 @@ param(
     [string]$ResultsDir,
     [ValidatePattern('^[0-9]+$')][string]$WorkshopId = '3741034628',
     [int]$Seed = 25,
-    [ValidateSet('WellRounded','Ranger','Demon','Entrepreneur')][string]$Character = 'WellRounded',
+    [ValidatePattern('^(WellRounded|Ranger|Demon|Entrepreneur|character_[a-z0-9_]+)$')][string]$Character = 'WellRounded',
     [switch]$ManualStart,
     [switch]$PickCharacter,
+    [switch]$Fullscreen,
+    [switch]$Borderless,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($ManualStart -and $PickCharacter) { throw 'Use either -ManualStart or -PickCharacter.' }
+if ($Fullscreen -and $Borderless) { throw 'Select one display mode.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (!$CheckOnly -and (Get-Process -Name Brotato -ErrorAction SilentlyContinue)) {
     throw 'Close the open game before connecting another player to the local bridge.'
@@ -29,7 +32,7 @@ $source = $profiles[0].FullName
 $settings = Get-Content -Raw -Encoding UTF8 -LiteralPath "$source\settings.json" | ConvertFrom-Json
 $settings.settings.endless_mode_toggled = $false
 $settings.settings.coop_mode_toggled = $false
-$settings.settings.fullscreen = $false
+$settings.settings.fullscreen = [bool]$Fullscreen
 $settings.settings.pause_on_focus_lost = $false
 $settings.settings.retry_wave = $false
 $settings.settings.volume.master = 0
@@ -58,6 +61,7 @@ $oldApp = $env:APPDATA
 $oldSteam = $env:SteamAppId
 $oldGame = $env:SteamGameId
 $oldEvaluation = $env:BROTATO_EVAL_NO_RETRY
+$oldBorderless = $env:BROTATO_EVAL_BORDERLESS
 $oldPath = $env:PYTHONPATH
 $oldEncoding = $env:PYTHONUTF8
 Push-Location -LiteralPath $root
@@ -68,14 +72,17 @@ try {
         'Ranger' { 'character_ranger' }
         'Demon' { 'character_demon' }
         'Entrepreneur' { 'character_entrepreneur' }
-        default { 'character_well_rounded' }
+        'WellRounded' { 'character_well_rounded' }
+        default { $Character }
     }
     $weapon = switch ($Character) {
         'Demon' { 'Ghost Axe' }
         'Entrepreneur' { 'Double Barrel Shotgun' }
+        { $_ -like 'character_*' } { 'a compatible starting loadout' }
         default { 'SMG' }
     }
     $opts = @('--profile', $profile, '--models', $Models, '--seed', "$Seed", '--character', $characterId)
+    if ($Borderless) { $opts += '--require-borderless' }
     if ($PickCharacter) { $opts += '--pick-character' }
     elseif (!$ManualStart) { $opts += '--auto-start' }
     Write-Host "Isolated run folder is $lab"
@@ -88,11 +95,17 @@ try {
     $env:SteamAppId = '1942280'
     $env:SteamGameId = '1942280'
     $env:BROTATO_EVAL_NO_RETRY = '1'
-    $game = Start-Process -FilePath "$GameDir\Brotato.exe" -WorkingDirectory $GameDir -PassThru -WindowStyle Normal -ArgumentList '--enable-mods','--windowed','--resolution','1280x720','--audio-driver','Dummy'
+    $env:BROTATO_EVAL_BORDERLESS = if ($Borderless) { '1' } else { '0' }
+    $gameArgs = @('--enable-mods', '--audio-driver', 'Dummy')
+    if ($Fullscreen) { $gameArgs += '--fullscreen' }
+    elseif ($Borderless) { $gameArgs += '--windowed' }
+    else { $gameArgs += '--windowed', '--resolution', '1280x720' }
+    $game = Start-Process -FilePath "$GameDir\Brotato.exe" -WorkingDirectory $GameDir -PassThru -WindowStyle Normal -ArgumentList $gameArgs
     $env:APPDATA = $oldApp
     $env:SteamAppId = $oldSteam
     $env:SteamGameId = $oldGame
     $env:BROTATO_EVAL_NO_RETRY = $oldEvaluation
+    $env:BROTATO_EVAL_BORDERLESS = $oldBorderless
     if ($PickCharacter) {
         Write-Host 'Choose Start, then Entrepreneur, Demon, Well-Rounded or Ranger. Leave the weapon to the bot.'
     } elseif ($ManualStart) {
@@ -107,6 +120,7 @@ try {
     Write-Host "Match report saved to $ResultsDir\report.html"
 } finally {
     $env:BROTATO_EVAL_NO_RETRY = $oldEvaluation
+    $env:BROTATO_EVAL_BORDERLESS = $oldBorderless
     $env:APPDATA = $oldApp
     $env:SteamAppId = $oldSteam
     $env:SteamGameId = $oldGame

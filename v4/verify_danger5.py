@@ -12,7 +12,9 @@ import re
 from itertools import groupby
 
 from v4.d5_report import render
-from v4.d5_loadout import (DEMON, ENTREPRENEUR, LABEL, PISTOL, RANGER, WELL_ROUNDED, choices_for, opening_health,
+from brotato_ai.ui.roster import PROFILES, family, main_stat
+from v4.d5_loadout import (DEMON, ENTREPRENEUR, LABEL, PISTOL, RANGER, WELL_ROUNDED, check_opening,
+                           check_display, choices_for, native_choice, opening_health,
                            starting_choice, starting_guns, valid_inventory, weapon_label)
 
 
@@ -21,7 +23,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def native_rows(log, character=WELL_ROUNDED):
+def native_rows(log, character=WELL_ROUNDED, *, equipment=None, materials=None):
     records = []
     for block in re.findall(r"--Run Data--(.*?)--Run Data end--", log, re.S):
         row = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
@@ -30,10 +32,17 @@ def native_rows(log, character=WELL_ROUNDED):
     # A full restart can append to the same log. Identify the opening record
     # before checking every wave through the end of this game.
     gold = "0" if character == ENTREPRENEUR else "30"
+    if character in PROFILES:
+        require(equipment is not None and valid_inventory(character, equipment), "Missing starting inventory")
+        require(isinstance(materials, (int, float)) and 0 <= materials == int(materials), "Invalid starting cash")
+        gold = str(int(materials))
+    elif character != RANGER or equipment != ["weapon_smg_1"]*2:
+        equipment = starting_guns(character)
     starts = [i for i, row in enumerate(records) if row["Wave"] == "1" and row.get("Gold") == gold
+              and row.get("Character") == character
               and row.get("Level ups") == "0"
               and sorted(g.strip() for g in row.get("Weapons", "").split(",") if g.strip())
-              == sorted(starting_guns(character))]
+              == sorted(equipment)]
     require(starts, "No native fresh opening with the selected equipment")
     groups = [(key, list(group)) for key, group in
               groupby(records[starts[-1]:], key=lambda r: int(r["Wave"]))]
@@ -127,6 +136,31 @@ def axe_progress(builds, terminal, wave):
                 dodge=stats.get("dodge", 0))
 
 
+def roster_opening(character, settings, opening):
+    """Verify actual native picks, including passives and weaponless starts."""
+    setup = opening["selections"]
+    picks = [s["selection"] for s in setup]
+    require(settings["auto_start"] and not settings["restart"] and len(picks) >= 3
+            and picks[:2] == ["start", character] and picks[-1] == "difficulty_5"
+            and opening["start_ui"] == picks, "Missing native roster setup")
+    build = opening["difficulty_build"]
+    equipment = [w["id"] for w in build["weapons"]]
+    require(build["character_id"] == character and valid_inventory(character, equipment),
+            "Unexpected equipment on difficulty screen")
+    require(all(family(w) for w in picks[2:-1]) and
+            not (Counter(map(family, picks[2:-1])) - Counter(map(family, equipment))),
+            "Weapon selection missing from opening inventory")
+    steps = [0, 1] + [2]*(len(picks)-3) + [3]
+    for step, control in zip(steps, setup):
+        cell = dict(button=True, enabled=True, path=control["path"], item=control["selection"])
+        require(native_choice([cell], step, cell["item"]) == control, "Invalid roster startup button")
+    check_opening(opening["combat"], character, equipment)
+    player = opening["player"]
+    require(0 < player["health"] <= player["max_health"] and opening["wave"]["number"] == 1
+            and opening["wave"]["time_left"] >= opening["wave"]["duration"] - 3, "Invalid roster opening")
+    return equipment
+
+
 def verify(directory: Path):
     def load(name):
         return json.loads((directory / (name+".json")).read_bytes())
@@ -138,8 +172,19 @@ def verify(directory: Path):
     require(not any(game[k] for k in ("retry_wave", "coop_mode_toggled", "endless_mode_toggled")),
             "Invalid mode")
     opening = load("opening")
+    if settings.get("require_borderless"):
+        require(game["fullscreen"] is False and check_display(opening.get("bridge", {})),
+                "Missing borderless display confirmation")
     setup = opening.get("selections", [])
-    if setup:
+    equipment = starting_guns(character)
+    if character in PROFILES:
+        equipment = roster_opening(character, settings, opening)
+    elif setup and character == RANGER and len(setup) == 5:
+        equipment = roster_opening(character, settings, opening)
+        require(opening["start_ui"] in (["start", RANGER, *starting_guns(RANGER), "difficulty_5"],
+                                        ["start", RANGER, "weapon_smg_1", "weapon_smg_1", "difficulty_5"]),
+                "Invalid second Ranger pick")
+    elif setup:
         expected = list(choices_for(character))
         offset = 3 if settings.get("from_difficulty") else 2 if settings.get("from_weapon") else 0
         require((settings.get("auto_start") or offset) and not settings["restart"] and len(setup) <= len(expected)-offset
@@ -147,10 +192,11 @@ def verify(directory: Path):
                 and all(starting_choice([dict(button=True, enabled=True, path=c["path"],
                                               item=c["selection"])], i+offset, character) == c
                         for i, c in enumerate(setup)), "Invalid startup selection")
-    require(opening["wave"]["number"] == 1 and opening["wave"]["time_left"] >= 17
-            and opening["player"]["health"] == opening_health(character)
-            and opening["counters"]["materials"] == (0 if character == ENTREPRENEUR else 30),
-            "Invalid opening")
+    if character not in PROFILES:
+        require(opening["wave"]["number"] == 1 and opening["wave"]["time_left"] >= 17
+                and opening["player"]["health"] == opening_health(character)
+                and opening["counters"]["materials"] == (0 if character == ENTREPRENEUR else 30),
+                "Invalid opening")
     commands = load("commands")
     all_commands = commands
     if settings["restart"]:
@@ -203,7 +249,7 @@ def verify(directory: Path):
     builds = load("builds") if last > 1 else {}
     require(list(map(int, builds)) == expected[:-1], "Missing shop snapshot")
     log = (directory/"native.log").read_text(encoding="utf-8-sig", errors="replace")
-    native = native_rows(log, character)
+    native = native_rows(log, character, equipment=equipment, materials=opening["counters"]["materials"])
     require([n for n, _ in native] == expected, "Native wave sequence differs")
     for n, records in native:
         require(len(records) == 2 or (n == last and len(records) == 1),
@@ -215,14 +261,14 @@ def verify(directory: Path):
         require(b["difficulty"] == 5 and b["wave"] == n-1 and b["retries"] == 0 and b["zone"] == 0
                 and not b["endless"] and not b["coop"] and b["scaling"] == game["enemy_scaling"]
                 and b["character"] == character, f"Shop configuration at {n-1}")
-        guns = [x.strip() for x in records[0]["Weapons"].split(",") if x.strip()]
+        guns = [x.strip() for x in records[0].get("Weapons", "").split(",") if x.strip()]
         items = [x.strip() for x in records[0]["Items"].split(",") if x.strip()]
         require(Counter(items) == Counter(b["items"]), f"Item mismatch in wave {n}")
         require(valid_inventory(character, guns) and Counter(guns) == Counter(b["weapons"]),
                 f"Weapon mismatch in wave {n}")
         if character == RANGER:
             recycled = any(i < n and role == "recycle_pistol" for i, _, role, _ in commands)
-            require((PISTOL not in guns) == recycled, f"Starter pistol mismatch in wave {n}")
+            require((PISTOL in guns) == (PISTOL in equipment and not recycled), f"Starter pistol mismatch in wave {n}")
     # An earlier game can share the log. Only accept the marker associated
     # with this final wave, alongside the bridge's actual terminal state.
     end = log.rsplit("--Run Data end--", 1)[-1].splitlines()
@@ -233,7 +279,7 @@ def verify(directory: Path):
            and len(native[-1][1]) == 2 and "is_run_won" in end and "is_run_lost" not in end)
     require(win or (finish["outcome"] == "death" and terminal["dead"] and not terminal["victory"]),
             "Missing explicit terminal signal")
-    return dict(victory=win, danger=5, character=LABEL[character], weapon=weapon_label(character),
+    return dict(victory=win, danger=5, character=LABEL[character], weapon=weapon_label(character, equipment),
                 ghost_axes=axe_progress(builds, terminal, last) if character == DEMON else None,
                 wave=last, native_waves=len(native),
                 verified_shops=len(builds), retries=0, elapsed_seconds=finish["elapsed"],
@@ -244,6 +290,7 @@ def verify(directory: Path):
                 retry_wave=game["retry_wave"], enemy_scaling=game["enemy_scaling"],
                 no_hit_waves=[w["wave"] for w in waves if w.get("hits") == 0],
                 bridge=opening.get("bridge", {}).get("mod_version"),
+                **({"display": opening["bridge"]["display"]} if settings.get("require_borderless") else {}),
                 bridge_retry_disabled="evaluation_no_retry_v1" in opening.get("bridge", {}).get("capabilities", []))
 
 
@@ -254,19 +301,24 @@ def export(directory, summary):
     builds = json.loads((directory/"builds.json").read_bytes()) if summary["verified_shops"] else {}
     with (directory/"progress.csv").open("w", encoding="utf8", newline="") as f:
         out = csv.writer(f)
-        keys = ["melee_damage" if character == DEMON else "ranged_damage", "percent_damage", "attack_speed", "speed", "armor",
+        opening = json.loads((directory/"opening.json").read_bytes()).get("difficulty_build", {})
+        equipment = ([w["id"] for w in opening.get("weapons", [])] if opening else starting_guns(character))
+        stat = main_stat(character, equipment) if character in PROFILES else (
+            "melee_damage" if character == DEMON else "ranged_damage")
+        keys = [stat, "percent_damage", "attack_speed", "speed", "armor",
                 "lifesteal", "dodge", "piercing", "harvesting"]
         out.writerow(["wave", "encounter", "start_hp", "min_hp", "end_hp", "hits", "net_hp_lost_on_hits",
                       "kills", "start_materials", "end_materials",
+                      "weapon_tiers" if character in PROFILES else
                       {DEMON: "ghost_axe_tiers", ENTREPRENEUR: "shotgun_tiers"}.get(character, "smg_tiers"),
                       *keys, "outcome"])
         for row in json.loads((directory/"finish.json").read_bytes())["waves"]:
-            b = builds.get(str(row["wave"] - 1), {"weapons": starting_guns(character),
+            b = builds.get(str(row["wave"] - 1), {"weapons": equipment,
                          "stats": {"speed": 5, "harvesting": 8} if character == WELL_ROUNDED else {}})
             out.writerow([row["wave"], ", ".join(row["names"]) or ("horde" if row["horde"] else "normal"),
                           row["start_hp"], row["low_hp"], row["hp"], row["hits"], row["damage"],
                           row["kills"], row["start_cash"], row["cash"],
-                          " ".join(sorted(x[-1] for x in b["weapons"] if x != PISTOL)),
+                          " ".join(sorted(x[-1] for x in b["weapons"] if character != RANGER or x != PISTOL)),
                           *(b["stats"].get(k, 0) for k in keys), row["outcome"]])
 
 

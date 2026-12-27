@@ -16,7 +16,7 @@ import torch
 
 from brotato_ai.training.checkpoints import load_temporal_checkpoint
 from v4.config import load_config
-from v4.d5_loadout import LABEL, WELL_ROUNDED, check_opening
+from v4.d5_loadout import LABEL, PROFILES, WELL_ROUNDED, check_opening
 from v4.d5_menu import D5Menu, snapshot, validate
 from v4.practice.economy import EconomyVectorizer
 from v4.env.brotato_api_env import BrotatoApiEnv
@@ -34,7 +34,19 @@ def targets(state):
 def save(path, payload):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=True, indent=2, default=str), encoding="utf8")
-    tmp.replace(path)
+    # On Windows a concurrent reader can briefly block the atomic rename.
+    # A stale progress display must never interrupt live combat. Evidence
+    # files are mandatory and get a bounded retry before reporting an error.
+    for attempt in range(12):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if path.name == "status.json":
+                return
+            if attempt == 11:
+                raise
+            time.sleep(.025 * (attempt + 1))
 
 
 def digest(path):
@@ -82,14 +94,17 @@ def play(env, menu, policies, output):
         settings = json.loads(path.read_bytes())
         settings["character"] = menu.character
         save(path, settings)
-    check_opening(initial.get("combat", {}), menu.character)
+    selection = menu.setup_views.get("DifficultySelection", {}).get("build", {})
+    equipped = [w["id"] for w in selection.get("weapons", [])]
+    check_opening(initial.get("combat", {}), menu.character, equipped)
     if (num(initial) != 1 or initial["phase"] != "combat"
             or initial["wave"]["time_left"] < initial["wave"]["duration"] - 3
             or bool(menu.restart) != bool(menu.started)):
         raise RuntimeError("Only a new run from the difficulty screen or full restart can count")
     save(output / "opening.json", dict(wave=initial["wave"], player=initial["player"],
          combat=initial["combat"], counters=initial["counters"], session=initial.get("session"),
-         bridge=env.server.last_hello, start_ui=meta["ui_sent"], selections=menu.starts))
+         bridge=env.server.last_hello, start_ui=meta["ui_sent"], selections=menu.starts,
+         difficulty_build=selection))
     start = time.time()
     results = []
     branches = Counter()
@@ -206,9 +221,12 @@ def main():
     start_mode.add_argument("--from-weapon", action="store_true", help="Check the character and select weapon and Danger 5")
     start_mode.add_argument("--pick-character", action="store_true", help="Wait for a player to pick a supported character")
     parser.add_argument("--no-trajectory", action="store_true", help="Use the original combat arbitration")
+    parser.add_argument("--require-borderless", action="store_true", help="Check the display before choosing Start")
     parser.add_argument("--check", action="store_true", help="Validate checkpoint loading without connecting")
     parser.add_argument("--seed", type=int, default=23, help="Policy sampling only. Does not set game RNG.")
     args = parser.parse_args()
+    if args.character in PROFILES and not (args.auto_start or args.check):
+        parser.error("Use --auto-start for a roster character so its native equipment can be checked.")
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     torch.manual_seed(args.seed)
@@ -230,14 +248,15 @@ def main():
         model.predict(np.zeros(vectorizer.observation_size, np.float32), deterministic=False)
         models[k] = model
     save(output/"settings.json", dict(settings={k: settings[k] for k in
-         ("enemy_scaling", "retry_wave", "coop_mode_toggled", "endless_mode_toggled", "version")},
+         ("enemy_scaling", "retry_wave", "coop_mode_toggled", "endless_mode_toggled", "version", "fullscreen")},
          seed=args.seed, character=args.character, restart=args.restart, auto_start=args.auto_start,
          from_difficulty=args.from_difficulty, from_weapon=args.from_weapon or args.pick_character,
          pick_character=args.pick_character,
-         trajectory=not args.no_trajectory,
+         trajectory=not args.no_trajectory, require_borderless=args.require_borderless,
          weights={k:digest(args.models/v) for k,v in WEIGHTS.items()},
          code=record_sources(output, args.profile, ("v4/danger5.py", "v4/d5_menu.py", "v4/d5_loadout.py",
-                                           "v4/practice/economy.py",
+                                           "v4/practice/economy.py", "v4/verify_danger5.py", "v4/d5_report.py",
+                                           "src/brotato_ai/ui/roster.py",
                                            "src/brotato_ai/domain/decisions.py",
                                            "v4/mod/Lifat-BrotatoRLBridge/bridge.gd",
                                            "v4/mod/Lifat-BrotatoRLBridge/manifest.json",
@@ -252,7 +271,8 @@ def main():
     env.decision_pipeline.trajectory_guard = not args.no_trajectory
     menu = D5Menu(settings_path.with_name("run_v3_2.json"), output, restart=args.restart,
                   auto_start=args.auto_start, from_difficulty=args.from_difficulty,
-                  from_weapon=args.from_weapon, pick_character=args.pick_character, character=args.character)
+                  from_weapon=args.from_weapon, pick_character=args.pick_character, character=args.character,
+                  require_borderless=args.require_borderless)
     env.ui_controller = menu
     env.reward_engine = ApiRewardEngine(late_wave_focus=True)
     try:

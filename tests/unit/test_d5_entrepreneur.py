@@ -52,6 +52,22 @@ def test_entrepreneur_values_harvest_early_and_firepower_late():
     assert d.buy_priority(offer("weapon_double_barrel_shotgun_4"), 100) == 0
 
 
+def test_entrepreneur_protects_against_midgame_hordes():
+    # Wave 7 offered an armor III and harvesting I at 18 HP and zero armor.
+    build = ShotgunBuild(7, (1, 1, 1, 1, 1), Counter(harvesting=19, speed=8), Counter(), 18)
+    harvest = offer("upgrade_harvesting_1", harvesting=5)
+    assert build.score(offer("upgrade_armor_3", armor=3)) > build.score(harvest)
+    assert build.score(offer("upgrade_max_hp_2", max_hp=6)) > build.score(harvest)
+    assert build.score(offer("upgrade_attack_speed_2", attack_speed=10)) > build.score(harvest)
+    assert build.score(offer("item_metal_plate", armor=2, percent_damage=-3)) >= 6
+    build.wave = 8
+    build.guns = (1, 1, 1, 1, 1, 3)
+    assert build.buy_priority(offer("item_hunting_trophy", 74), 156) == 0
+    assert build.buy_priority(offer("item_coffee", 30, attack_speed=10, percent_damage=-2), 156) > 0
+    build.wave = 19
+    assert build.buy_priority(offer("item_hunting_trophy", 74), 156) > 0
+
+
 def test_lock_then_spend_last_materials(tmp_path):
     menu = D5Menu(tmp_path/"absent", tmp_path, character=ENTREPRENEUR)
     buy = dict(name="BuyButton", id="/root/Shop/ShopItem1/PanelContainer/BuyButton", enabled=False,

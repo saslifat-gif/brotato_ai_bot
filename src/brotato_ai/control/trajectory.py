@@ -226,9 +226,39 @@ def short_sidestep(state, routes, costs, warning, selected, previous=None):
     return None
 
 
-def ghost_axes(state):
+def melee_loadout(state):
+    """Use swing reach for melee-only fighters, excluding defensive tools."""
     combat = state.get("combat") or {}
-    return combat.get("character_id") == "character_demon" and combat.get("melee_count", 0) > 0
+    if not combat.get("melee_count") or combat.get("ranged_count"):
+        return False
+    character = combat.get("character_id")
+    if character == "character_demon":
+        return True
+    from brotato_ai.ui.roster import PROFILES
+    return character in PROFILES and character not in {
+        "character_engineer", "character_streamer", "character_pacifist"}
+
+
+def safe_stop(state, risks, routes):
+    """Let a Soldier fire, or a Streamer earn materials, in a clear lane."""
+    combat = state.get("combat", {})
+    character = combat.get("character_id")
+    if character not in {"character_soldier", "character_streamer"}:
+        return False
+    if risks[0].indicator > 0 or state.get("attack_indicators"):
+        return False
+    if character == "character_soldier":
+        p = vec(state["player"]["position"])
+        reach = combat.get("weapon_range") or 350
+        if not any(e.get("position") and not e.get("dead")
+                   and hypot(*(np.subtract(vec(e["position"]), p))) <= reach
+                   for e in state.get("enemies", ())):
+            return False
+        # Leave time to dodge after a short burst.
+        return routes is None or routes[0].min() < .34
+    if state.get("wave", {}).get("time_left", 0) < 9 or len(state.get("enemies", [])) >= 12:
+        return False
+    return routes is None or routes[0, 0] < .18
 
 
 def axe_sweep(state, selected):
@@ -323,7 +353,7 @@ def firing_lane(state, bosses, position, side):
     unit = delta/distance
     reach = state.get("combat", {}).get("weapon_range") or 400
     ideal = min(375., max(250., .70*reach))
-    if ghost_axes(state):
+    if melee_loadout(state):
         ideal = min(255., max(149., .83*reach))
     tangent = side*np.array([-unit[1], unit[0]])
     correction = np.clip((ideal-distance)/125., -1.8, 2.)
@@ -472,9 +502,11 @@ def avoid_contact(state, risks, selected, previous=None, orbit=None):
     if not state.get("player", {}).get("position"):
         return selected
     routes = route_matrix(state, orbit.motion.measure(state) if orbit is not None else None, previous)
+    if safe_stop(state, risks, routes):
+        return 0
     costs = continuation_costs(routes)
     bias = orbit.bias(state, previous) if orbit is not None else None
-    if bias is None and ghost_axes(state):
+    if bias is None and melee_loadout(state):
         bias = axe_sweep(state, selected)
     if bias is None and (costs is None or costs[selected] < .39):
         return selected
@@ -499,8 +531,8 @@ def avoid_contact(state, risks, selected, previous=None, orbit=None):
     choice = int(cost.argmin())
     if bias is None and costs[choice] + .16 >= costs[selected]:
         return selected
-    if bias is not None and ghost_axes(state) and orbit is not None and orbit.active:
+    if bias is not None and melee_loadout(state) and orbit is not None and orbit.active:
         choice = axe_boss_pass(state, choice, costs, warning, cost)
-    elif bias is not None and not ghost_axes(state):
+    elif bias is not None and not melee_loadout(state):
         choice = maintain_range(state, choice, costs, warning)
     return choice

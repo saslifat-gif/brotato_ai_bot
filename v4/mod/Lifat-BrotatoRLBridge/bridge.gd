@@ -1,7 +1,8 @@
 extends Node
 
 const PROTOCOL_VERSION := 1
-const MOD_VERSION := "0.3.37"
+const MOD_VERSION := "0.3.40"
+const LOSS_CONFIRM := "/root/Main/UI/RetryWave/Menu/OkButton"
 const HOST := "127.0.0.1"
 const PORT := 4242
 const RAW_RECORD_PORT := 4243
@@ -126,6 +127,7 @@ var _training_paused := false
 # Opt-in for fresh-game evaluations. Leave the trainer's reset logic intact
 # for ordinary practice sessions launched without this environment flag.
 var _evaluation_only := OS.get_environment("BROTATO_EVAL_NO_RETRY") == "1"
+var _borderless_evaluation := OS.get_environment("BROTATO_EVAL_BORDERLESS") == "1"
 var _wave_restart_state = null
 var _wave_restart_number := -1
 
@@ -143,6 +145,8 @@ var _last_raw_manual_mark_sequence := 0
 func _ready() -> void:
 	set_pause_mode(PAUSE_MODE_PROCESS)
 	set_process_input(true)
+	if _evaluation_only and _borderless_evaluation:
+		call_deferred("_fit_borderless_window")
 	_next_connect_ms = 0
 	var raw_error := _raw_server.listen(RAW_RECORD_PORT, HOST)
 	if raw_error == OK:
@@ -150,6 +154,33 @@ func _ready() -> void:
 	else:
 		print("[BrotatoRLBridge] raw recorder disabled; listen error=%d" % raw_error)
 	print("[BrotatoRLBridge] ready; waiting for trainer at %s:%d" % [HOST, PORT])
+
+
+func _fit_borderless_window() -> void:
+	# The setting only applies to a dedicated local evaluation process.
+	var screen := OS.current_screen
+	var origin := OS.get_screen_position(screen)
+	var size := OS.get_screen_size(screen)
+	if size.x <= 0 or size.y <= 0:
+		return
+	OS.window_fullscreen = false
+	OS.window_maximized = false
+	OS.window_borderless = true
+	OS.window_position = origin
+	OS.window_size = size
+	OS.window_position = origin
+
+
+func _display_state() -> Dictionary:
+	var size := OS.window_size
+	var position := OS.window_position
+	var screen_size := OS.get_screen_size()
+	var origin := OS.get_screen_position()
+	return {
+		"fullscreen": OS.window_fullscreen, "borderless": OS.window_borderless,
+		"window": [size.x, size.y], "screen": [screen_size.x, screen_size.y],
+		"position": [position.x, position.y], "origin": [origin.x, origin.y]
+	}
 
 
 func _input(event) -> void:
@@ -386,8 +417,24 @@ func record_player_death() -> void:
 	_reset_kills_on_combat = true
 
 
+func _loss_confirmation(target: String) -> bool:
+	# The no-retry defeat dialog lives under RetryWave too. Only its
+	# single native OK control can advance to a completed run's results.
+	if target != LOSS_CONFIRM:
+		return false
+	var scene = get_tree().current_scene
+	if scene == null or str(scene.name) != "Main":
+		return false
+	var controls := []
+	_collect_opening_controls(scene, controls)
+	if controls.size() != 1:
+		return false
+	var control = controls[0]
+	return control.get("path", "") == LOSS_CONFIRM and control.get("text", "") == "OK_BUTTON" and bool(control.get("enabled", false))
+
+
 func _activate_ui_action(target: String, sequence: int) -> void:
-	if _evaluation_only and (target == BRIDGE_RESTART_WAVE_ACTION or "retry" in target.to_lower()):
+	if _evaluation_only and (target == BRIDGE_RESTART_WAVE_ACTION or ("retry" in target.to_lower() and not _loss_confirmation(target))):
 		_send_ui_result(sequence, target, false, "wave_retry_disabled")
 		return
 	if target == BRIDGE_RESTART_WAVE_ACTION:
@@ -683,7 +730,9 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 	)
 	var opening_controls := []
 	var inventory_controls := []
-	if _evaluation_only and phase == "menu":
+	# The roster runner may return to the title only after an audited run.
+	# Keep the visible result controls separate from ordinary shop actions.
+	if _evaluation_only and phase in ["menu", "game_over", "victory"]:
 		_collect_opening_controls(get_tree().current_scene, opening_controls)
 	profile_ms["phase_detection"] = OS.get_ticks_msec() - stage_started
 	stage_started = OS.get_ticks_msec()
@@ -2876,8 +2925,11 @@ func _movement_to_action(value) -> int:
 
 
 func _send_hello() -> void:
+	if _evaluation_only and _borderless_evaluation and not OS.window_borderless:
+		_fit_borderless_window()
 	_send({
 		"type": "hello",
+		"display": _display_state(),
 		"session": _session_id,
 		"mod_version": MOD_VERSION,
 		"game_version": str(ProjectSettings.get_setting("application/config/version")),
