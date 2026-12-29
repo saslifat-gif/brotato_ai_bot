@@ -1,0 +1,15 @@
+*.so
+*.dll
+*.dylib
+*.npz
+*-decisions.json
+/refine/probe.c
+/mpc/step.inc
+/mpc/cache/
+/mpc/replay/
+/mpc/corner0/
+/mpc/corner877/
+!/jepa/temporal.pt
+!/jepa/jepa.pt
+!/shop256/transformer.pt
+!/refine/refiner.pt

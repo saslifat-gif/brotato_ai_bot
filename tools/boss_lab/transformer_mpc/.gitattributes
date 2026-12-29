@@ -1,0 +1,5 @@
+*.csv text eol=lf linguist-generated=true
+*.json linguist-generated=true
+*.pt binary
+mpc/MPC.mp4 binary
+mpc/MPC.html -diff linguist-generated=true

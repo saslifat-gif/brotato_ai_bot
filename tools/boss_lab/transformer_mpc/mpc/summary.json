@@ -1,0 +1,719 @@
+{
+  "summary": {
+    "elite": {
+      "waves": [
+        {
+          "wave": 1,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 2,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 3,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 4
+        },
+        {
+          "wave": 4,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 5,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 12
+        },
+        {
+          "wave": 6,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 68
+        },
+        {
+          "wave": 7,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 224
+        },
+        {
+          "wave": 8,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 134
+        },
+        {
+          "wave": 9,
+          "entered": 256,
+          "clear": 255,
+          "deaths": 1,
+          "damage": 1373
+        },
+        {
+          "wave": 10,
+          "entered": 255,
+          "clear": 255,
+          "deaths": 0,
+          "damage": 1823
+        },
+        {
+          "wave": 11,
+          "entered": 255,
+          "clear": 244,
+          "deaths": 11,
+          "damage": 3966
+        },
+        {
+          "wave": 12,
+          "entered": 244,
+          "clear": 244,
+          "deaths": 0,
+          "damage": 2437
+        },
+        {
+          "wave": 13,
+          "entered": 244,
+          "clear": 241,
+          "deaths": 3,
+          "damage": 1440
+        },
+        {
+          "wave": 14,
+          "entered": 241,
+          "clear": 229,
+          "deaths": 12,
+          "damage": 4387
+        },
+        {
+          "wave": 15,
+          "entered": 229,
+          "clear": 213,
+          "deaths": 16,
+          "damage": 5282
+        },
+        {
+          "wave": 16,
+          "entered": 213,
+          "clear": 213,
+          "deaths": 0,
+          "damage": 627
+        },
+        {
+          "wave": 17,
+          "entered": 213,
+          "clear": 210,
+          "deaths": 3,
+          "damage": 3495
+        },
+        {
+          "wave": 18,
+          "entered": 210,
+          "clear": 200,
+          "deaths": 10,
+          "damage": 7083
+        },
+        {
+          "wave": 19,
+          "entered": 200,
+          "clear": 170,
+          "deaths": 30,
+          "damage": 9040
+        },
+        {
+          "wave": 20,
+          "entered": 170,
+          "clear": 168,
+          "deaths": 2,
+          "damage": 12930
+        }
+      ],
+      "clears": 168,
+      "reached": 170,
+      "both": 82,
+      "one_plus": 120,
+      "elite_kills": 474,
+      "elite_fights": 534,
+      "paired": {
+        "gained": 0,
+        "lost": 0,
+        "p": 1
+      },
+      "exclude_corner": {
+        "gained": 0,
+        "lost": 0,
+        "p": 1
+      },
+      "blocks": [
+        81,
+        87
+      ]
+    },
+    "eliteM": {
+      "waves": [
+        {
+          "wave": 1,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 2,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 3,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 4
+        },
+        {
+          "wave": 4,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 5,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 12
+        },
+        {
+          "wave": 6,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 68
+        },
+        {
+          "wave": 7,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 224
+        },
+        {
+          "wave": 8,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 134
+        },
+        {
+          "wave": 9,
+          "entered": 256,
+          "clear": 255,
+          "deaths": 1,
+          "damage": 1373
+        },
+        {
+          "wave": 10,
+          "entered": 255,
+          "clear": 255,
+          "deaths": 0,
+          "damage": 1823
+        },
+        {
+          "wave": 11,
+          "entered": 255,
+          "clear": 253,
+          "deaths": 2,
+          "damage": 2295
+        },
+        {
+          "wave": 12,
+          "entered": 253,
+          "clear": 252,
+          "deaths": 1,
+          "damage": 1704
+        },
+        {
+          "wave": 13,
+          "entered": 252,
+          "clear": 252,
+          "deaths": 0,
+          "damage": 698
+        },
+        {
+          "wave": 14,
+          "entered": 252,
+          "clear": 246,
+          "deaths": 6,
+          "damage": 2888
+        },
+        {
+          "wave": 15,
+          "entered": 246,
+          "clear": 239,
+          "deaths": 7,
+          "damage": 3555
+        },
+        {
+          "wave": 16,
+          "entered": 239,
+          "clear": 239,
+          "deaths": 0,
+          "damage": 353
+        },
+        {
+          "wave": 17,
+          "entered": 239,
+          "clear": 238,
+          "deaths": 1,
+          "damage": 3097
+        },
+        {
+          "wave": 18,
+          "entered": 238,
+          "clear": 231,
+          "deaths": 7,
+          "damage": 5884
+        },
+        {
+          "wave": 19,
+          "entered": 231,
+          "clear": 230,
+          "deaths": 1,
+          "damage": 4423
+        },
+        {
+          "wave": 20,
+          "entered": 230,
+          "clear": 230,
+          "deaths": 0,
+          "damage": 6034
+        }
+      ],
+      "clears": 230,
+      "reached": 230,
+      "both": 104,
+      "one_plus": 172,
+      "elite_kills": 500,
+      "elite_fights": 568,
+      "paired": {
+        "gained": 73,
+        "lost": 11,
+        "p": 2.2490938201170897e-12
+      },
+      "exclude_corner": {
+        "gained": 73,
+        "lost": 11,
+        "p": 2.2490938201170897e-12
+      },
+      "blocks": [
+        110,
+        120
+      ],
+      "decisions": 3640640,
+      "searches": 289607,
+      "overrides": 60807
+    },
+    "all": {
+      "waves": [
+        {
+          "wave": 1,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 2,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 3,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 4,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 24
+        },
+        {
+          "wave": 5,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 27
+        },
+        {
+          "wave": 6,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 30
+        },
+        {
+          "wave": 7,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 667
+        },
+        {
+          "wave": 8,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 410
+        },
+        {
+          "wave": 9,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 469
+        },
+        {
+          "wave": 10,
+          "entered": 256,
+          "clear": 254,
+          "deaths": 2,
+          "damage": 1682
+        },
+        {
+          "wave": 11,
+          "entered": 254,
+          "clear": 248,
+          "deaths": 6,
+          "damage": 3176
+        },
+        {
+          "wave": 12,
+          "entered": 248,
+          "clear": 247,
+          "deaths": 1,
+          "damage": 2271
+        },
+        {
+          "wave": 13,
+          "entered": 247,
+          "clear": 247,
+          "deaths": 0,
+          "damage": 1022
+        },
+        {
+          "wave": 14,
+          "entered": 247,
+          "clear": 232,
+          "deaths": 15,
+          "damage": 4531
+        },
+        {
+          "wave": 15,
+          "entered": 232,
+          "clear": 203,
+          "deaths": 29,
+          "damage": 5897
+        },
+        {
+          "wave": 16,
+          "entered": 203,
+          "clear": 203,
+          "deaths": 0,
+          "damage": 401
+        },
+        {
+          "wave": 17,
+          "entered": 203,
+          "clear": 200,
+          "deaths": 3,
+          "damage": 3470
+        },
+        {
+          "wave": 18,
+          "entered": 200,
+          "clear": 190,
+          "deaths": 10,
+          "damage": 5746
+        },
+        {
+          "wave": 19,
+          "entered": 190,
+          "clear": 139,
+          "deaths": 51,
+          "damage": 13543
+        },
+        {
+          "wave": 20,
+          "entered": 139,
+          "clear": 139,
+          "deaths": 0,
+          "damage": 9573
+        }
+      ],
+      "clears": 139,
+      "reached": 139,
+      "both": 81,
+      "one_plus": 122,
+      "elite_kills": 492,
+      "elite_fights": 527,
+      "paired": {
+        "gained": 0,
+        "lost": 0,
+        "p": 1
+      },
+      "exclude_corner": {
+        "gained": 0,
+        "lost": 0,
+        "p": 1
+      },
+      "blocks": [
+        66,
+        73
+      ]
+    },
+    "allM": {
+      "waves": [
+        {
+          "wave": 1,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 2,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 3,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 0
+        },
+        {
+          "wave": 4,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 24
+        },
+        {
+          "wave": 5,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 27
+        },
+        {
+          "wave": 6,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 30
+        },
+        {
+          "wave": 7,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 667
+        },
+        {
+          "wave": 8,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 410
+        },
+        {
+          "wave": 9,
+          "entered": 256,
+          "clear": 256,
+          "deaths": 0,
+          "damage": 469
+        },
+        {
+          "wave": 10,
+          "entered": 256,
+          "clear": 254,
+          "deaths": 2,
+          "damage": 1682
+        },
+        {
+          "wave": 11,
+          "entered": 254,
+          "clear": 254,
+          "deaths": 0,
+          "damage": 1718
+        },
+        {
+          "wave": 12,
+          "entered": 254,
+          "clear": 254,
+          "deaths": 0,
+          "damage": 1297
+        },
+        {
+          "wave": 13,
+          "entered": 254,
+          "clear": 254,
+          "deaths": 0,
+          "damage": 235
+        },
+        {
+          "wave": 14,
+          "entered": 254,
+          "clear": 249,
+          "deaths": 5,
+          "damage": 2545
+        },
+        {
+          "wave": 15,
+          "entered": 249,
+          "clear": 243,
+          "deaths": 6,
+          "damage": 3421
+        },
+        {
+          "wave": 16,
+          "entered": 243,
+          "clear": 243,
+          "deaths": 0,
+          "damage": 217
+        },
+        {
+          "wave": 17,
+          "entered": 243,
+          "clear": 243,
+          "deaths": 0,
+          "damage": 2593
+        },
+        {
+          "wave": 18,
+          "entered": 243,
+          "clear": 233,
+          "deaths": 10,
+          "damage": 4804
+        },
+        {
+          "wave": 19,
+          "entered": 233,
+          "clear": 230,
+          "deaths": 3,
+          "damage": 8865
+        },
+        {
+          "wave": 20,
+          "entered": 230,
+          "clear": 230,
+          "deaths": 0,
+          "damage": 5214
+        }
+      ],
+      "clears": 230,
+      "reached": 230,
+      "both": 141,
+      "one_plus": 208,
+      "elite_kills": 537,
+      "elite_fights": 574,
+      "paired": {
+        "gained": 102,
+        "lost": 11,
+        "p": 1.2518282545755144e-19
+      },
+      "exclude_corner": {
+        "gained": 101,
+        "lost": 11,
+        "p": 2.262519224355612e-19
+      },
+      "blocks": [
+        117,
+        113
+      ],
+      "decisions": 3664279,
+      "searches": 402044,
+      "overrides": 73219
+    }
+  },
+  "examples": {
+    "main": {
+      "seed": 291201,
+      "arms": [
+        "elite",
+        "eliteM",
+        "all",
+        "allM"
+      ],
+      "waves": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ]
+    },
+    "gain": {
+      "seed": 291207,
+      "arms": [
+        "elite",
+        "eliteM"
+      ],
+      "waves": [
+        18
+      ]
+    },
+    "loss": {
+      "seed": 291203,
+      "arms": [
+        "elite",
+        "eliteM"
+      ],
+      "waves": [
+        12
+      ]
+    }
+  }
+}

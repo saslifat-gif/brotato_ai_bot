@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dots arena · Transformer + MPC</title>
+<!-- /*LICENSE*/ -->
+<style>
+:root{color-scheme:dark;--ink:#eef5fc;--dim:#a1b4c6;--edge:#263949;--panel:#101d2a;--a:#9fbaff;--b:#6cf2c8;--red:#ff8485;--mono:ui-monospace,"SFMono-Regular",Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:#080f17;color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1160px,95%);margin:auto;padding:22px 0 20px}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.8px}h2{font-size:17px;letter-spacing:-.2px}
+header,.row,nav,.legend,.keys,.flex{display:flex;align-items:center;gap:10px}header,.row{justify-content:space-between}
+header p,footer,p,.legend{color:var(--dim)}header p{margin-top:3px}
+small{font:600 11px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--dim)}
+strong{color:var(--b)}button,select{background:#1b2b3b;border:1px solid transparent;padding:9px 13px;font:550 13px system-ui;color:#dce9f3;cursor:pointer;border-radius:7px}
+button:hover,select:hover{border-color:#83d8d1}button:disabled{cursor:default;opacity:.4}
+nav{margin:15px 0 11px;gap:5px;display:grid;grid-template-columns:repeat(20,1fr)}
+nav button{padding:6px 0;font:13px var(--mono);border-radius:6px}
+nav button.selected,#play{background:var(--b);color:#102525;font-weight:700}
+#scene{margin:13px 2px 10px;gap:12px}#scene b{font-size:15px}#scene p{font-size:13px}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article,.panel{background:var(--panel);border-radius:14px;border:1px solid var(--edge);overflow:hidden}
+article{--color:var(--a)}article+article{--color:var(--b)}
+.heading{padding:12px 15px 10px}.heading h2,.hp{color:var(--color)}
+.hp{font:bold 16px var(--mono)}
+.track{height:4px;margin-top:9px;border-radius:3px;background:#374a5f;overflow:hidden}
+.track div{height:100%;background:var(--color)}
+canvas{display:block;width:100%;aspect-ratio:4/3;cursor:pointer}
+.caption{padding:11px 15px 12px}.info{font:13px var(--mono);color:var(--dim)}
+.caption p{margin-top:5px;font-size:13px}
+.legend{justify-content:center;gap:16px;font-size:12px;flex-wrap:wrap;margin:11px auto}
+i{display:inline-block;border-radius:50%;width:9px;height:9px;background:var(--c);margin-right:5px}
+.panel{padding:13px 16px}.keys,.flex{gap:6px}.keys{flex-wrap:wrap}#play{min-width:96px}
+#clock{font:14px var(--mono)}#rail{margin:5px 8px 0;position:relative;height:8px}#rail b{position:absolute;height:4px;width:3px;border-radius:1px}
+input{display:block;width:100%;margin:1px 0 8px;accent-color:var(--b);cursor:pointer}
+#summary{margin:13px 0;display:grid;grid-template-columns:1.15fr 1fr 1.6fr;gap:22px}
+#summary p{font-size:13px;margin-top:5px}#summary b{font:600 18px var(--mono)}
+#bars{height:46px;display:flex;align-items:flex-end;gap:3px;margin:7px 0 3px}
+#bars button{display:flex;gap:1px;align-items:end;height:100%;border:0;background:none;width:100%;padding:0}
+#bars button:hover{background:#364756}#bars b{width:50%;background:var(--a)}#bars b+b{background:var(--b)}
+footer{font-size:12px;line-height:1.6;margin:0 4px}
+#outcomes{margin-top:5px;display:flex;gap:12px}
+#outcomes div{display:flex;flex-direction:column}
+#outcomes span{color:var(--dim);font-size:12px}
+#choice{font-size:14px}
+[hidden]{display:none!important}
+@media(min-width:900px) and (max-height:900px){main{width:min(1020px,95%);padding-top:12px}nav{margin:10px 0}#scene{margin:9px 2px}.heading,.caption{padding:9px 12px}.legend{margin:8px}.panel{padding:10px 13px}}
+@media(max-width:880px){.caption .row,.caption p{font-size:12px}.info{font-size:11px}#summary{grid-template-columns:1fr 1fr}#summary>div:last-child{grid-column:1/-1}nav{grid-template-columns:repeat(10,1fr)}.panel>.row,.caption .row,#scene,header{flex-wrap:wrap}.hp{font-size:14px}.legend{gap:8px}.duo{gap:7px}.caption{padding:7px}}
+@media(max-width:620px){main{width:96%;padding-top:12px}.heading .row{gap:0;display:block}h1{font-size:22px}h2{font-size:15px}.heading{padding:7px}.caption p{display:none}.caption .row{gap:4px}.legend{font-size:11px}.info{font-size:10px}.panel{padding:10px}button,select{padding:7px;font-size:12px}#play{min-width:70px}#choice{width:100%}#summary{display:block}#summary>div+div{margin-top:14px}.keys{gap:4px}#scene{gap:3px}article{border-radius:9px}}
+@media(max-width:620px){.info{font-size:10px;white-space:normal}.caption .row{display:block}.caption .info{display:block}header .keys{display:flex}}
+#compare{color:var(--a);max-width:100%}#payday[aria-pressed=true]{border-color:var(--red);color:var(--red)}
+#comment{font-size:13px;min-height:18px}
+button[aria-pressed=true]{color:var(--b);background:#153432;border-color:#428979}
+.bossHP{padding:8px 14px 0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.bossHP label{font:12px var(--mono);color:#cee1f3;display:flex;justify-content:space-between}
+.bossHP .track{height:5px;margin-top:5px}
+table{width:100%;border-collapse:collapse;text-align:right;font:13px var(--mono);margin:6px 0 14px}th,td{padding:9px 10px;border-bottom:1px solid var(--edge)}th{color:var(--dim);font-weight:500}td:first-child,th:first-child{text-align:left}tr.right td{color:var(--b)}tr.left td{color:var(--a)}
+@media(max-width:720px){.bossHP{padding:4px 6px;display:block}.bossHP label{margin-top:7px;font-size:10px}table{font-size:10px}td,th{padding:6px 3px}.keys{gap:4px}th:last-child,td:last-child{display:none}.heading h2{font-size:13px}}
+
+#compare,#variant{font-size:13px;max-width:46vw}#variant{color:var(--b)}
+#title{font-size:15px}#explain{font-size:12px}
+#scene{flex-wrap:wrap}#scene span{display:flex;gap:8px;align-items:center}
+#shortcuts{display:flex;flex-wrap:wrap;gap:6px}
+.track div{transition:none}
+#who{margin-top:17px}.duo .caption p{font-size:12px}
+#shop{margin:9px 0 0;color:var(--dim);font-size:12px;padding-top:9px;border-top:1px solid var(--edge)}
+#shop b{display:inline-block;width:52px}
+#shop div{margin-bottom:4px}
+#bars2{display:grid;grid-template-columns:repeat(20,1fr);gap:5px;margin-top:12px}
+#bars2 button{border:none;padding:0 3px;min-width:0;height:62px;background:transparent;color:var(--dim);font:11px var(--mono)}
+#bars2 button div{display:flex;align-items:end;justify-content:center;gap:2px;height:44px;margin-bottom:3px;background:#132332}
+#bars2 button b{display:block;width:44%;background:var(--a)}
+#bars2 button b+b{background:var(--b)}
+#bars2 button.selected{color:white;background:#2d465a}
+#counts{font:12px var(--mono)}
+#summaryHead{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin-top:17px}
+@media(max-width:720px){#bars2{gap:1px}#bars2 button{padding:0;font-size:9px}#bars2 button div{gap:0}#scene span{gap:3px}#summaryHead{gap:2px}.duo .caption p{display:block;font-size:10px}.bossHP label{font-size:9px}.duo .caption .info{font-size:10px}.heading h2{font-size:12px}}
+#shortcuts{max-width:650px}#shortcuts button{padding:8px 10px;font-size:12px}header{flex-wrap:wrap}#comment{min-height:20px}#shop{line-height:1.45}#compare,#variant{font-size:12px}#controls .keys button{font-size:12px;padding:9px 10px}
+@media(max-width:650px){#scene span{flex-wrap:wrap}#compare,#variant{max-width:42vw}.heading h2{font-size:12px}#play{min-width:0}}
+</style>
+<main>
+<header><div><h1>Dots arena <span style="color:#556f82">/</span> Transformer + MPC</h1>
+<p>Streamer · Slingshots · 256 paired campaigns · 24 Hz</p></div>
+<div id="shortcuts"><button id="corner">Corner escape</button><button id="whole">Wave 15 restart</button><button id="first">First prototype</button><button id="main">Campaign</button><button id="gain">Win gained</button><button id="loss">Win lost</button></div></header>
+<nav id="waves" aria-label="Wave"></nav>
+<div id="scene" class="row"><span><b id="title"></b><p id="explain"></p></span><span><select id="compare" aria-label="Left controller"></select><small>vs</small><select id="variant" aria-label="Right controller"></select></span></div>
+<div class="duo" id="boards"></div>
+<div class="legend"><span><i style="--c:var(--a)"></i>Left player</span><span><i style="--c:var(--b)"></i>Right player</span><span><i style="--c:#5de9ff"></i>Planned path</span><span><i style="--c:#ff787c"></i>Enemy</span><span><i style="--c:#bd99ff"></i>Elite / Predator</span><span><i style="--c:#ff91ce"></i>Invoker</span><span><i style="--c:#ffda7c"></i>Bullet</span><span><i style="--c:#ff9a42"></i>Attack zone</span><span><i style="--c:#67d9ff;border-radius:1px"></i>Turret</span><span><i style="--c:white"></i>Friendly shot</span><span><i style="--c:#69a6ff"></i>Loot</span></div>
+<div class="panel" id="controls">
+<div class="row"><div class="keys">
+<button id="play">▶ Play</button><button id="start">Wave start</button><button id="diff">First difference</button><button id="next">Next MPC turn</button><button id="zoom">Zoom 2×</button><button id="split">Next boss kill</button><button id="hit">Next hit</button><button id="end">Finish</button>
+<select id="speed" aria-label="Playback speed"><option value=".25" selected>¼×</option><option value=".5">½×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="16">16×</option></select></div>
+<span id="clock"></span></div>
+<div id="rail"></div><input type="range" id="scrub" min="0" value="0" aria-label="Synchronized time">
+<p id="comment"></p><div id="shop"></div></div>
+<div id="summaryHead"><small>Campaigns surviving each wave</small><span id="counts"></span></div>
+<div id="bars2"></div>
+<table><thead><tr><th>Controller</th><th>Clears / 256</th><th>Reached 20</th><th>Killed both bosses</th><th>Elite kills</th></tr></thead><tbody id="results"></tbody></table>
+<footer>The numbered campaign waves compare the same seed. Each bot makes its own purchases. Waves 1–10 use the frozen controller. From wave 11, MPC checks the proposed move and can replace it after testing a turn. Cyan dashes show the selected 0.75-second forecast. The bot executes one tick and replans. The chart covers all 256 seeds. The three corner demos are separate tests on seed 291202 with all-wave pressure. The first prototype used a smaller corner penalty. Press Space to play or use the arrow keys to step.</footer></footer>
+</main>
+<script>
+const bank=/*DATA*/,cases=/*CASES*/,summary=/*SUMMARY*/;
+const $=id=>document.getElementById(id),colors=['#9fbaff','#6cf2c8'],red='#ff787c',violet='#bd99ff',white='#eefaff',blue='#69a6ff',gold='#ffda7c';
+const models=['Original refiner','HP-aware pressure'],moves=['Stay','↑ Up','↓ Down','← Left','→ Right','↖ Up left','↗ Up right','↙ Down left','↘ Down right'];
+const labelFor={elite:'Elite pressure',eliteM:'Elite pressure + MPC',all:'All-wave pressure',allM:'All-wave pressure + MPC'};
+let group='main',left='elite',right='eliteM',diverge=-1,closeup=true,turns=[];
+function chooseWave(w,on=false){
+ if(group!=='main'){closeup=false;$('speed').value='1';return choose('main',w,'elite','eliteM',0,on)}
+ return choose('main',w,left,right,0,on)
+}
+for(let i=1;i<=20;i++){
+ for(let id of ['waves','bars2']){
+ let b=document.createElement('button');b.textContent=i;b.onclick=()=>chooseWave(i);$(id).append(b);
+ }
+}
+function scoreboard(){
+ $('results').innerHTML=Object.entries(summary).map(([k,x])=>'<tr class="'+(k===left?'left':k===right?'right':'')+'"><td>'+labelFor[k]+'</td><td>'+x.clears+' / 256</td><td>'+x.reached+'</td><td>'+x.both+'</td><td>'+x.elite_kills+' / '+x.elite_fights+'</td></tr>').join('');
+ for(let j=0;j<20;j++){
+ const a=summary[left].waves[j].clear,b=summary[right].waves[j].clear,bar=$('bars2').children[j];
+ bar.innerHTML='<div><b style="height:'+a/2.56+'%"></b><b style="height:'+b/2.56+'%"></b></div>'+(j+1);
+ bar.title='Wave '+(j+1)+' · '+models[0]+' '+a+' / '+models[1]+' '+b;
+ bar.setAttribute('aria-label',bar.title);
+ bar.className=$('waves').children[j].className=idx===j+1?'selected':'';
+ }
+ $('counts').textContent='Wave '+idx+'  ·  '+models[0]+' '+summary[left].waves[idx-1].clear+'  /  '+models[1]+' '+summary[right].waves[idx-1].clear;
+}
+const board=models.map((label,i)=>{
+ let el=document.createElement('article');
+ el.innerHTML='<div class="heading"><div class="row"><h2>'+label+'</h2><span class="hp"></span></div><div class="track"><div></div></div></div><canvas width="1280" height="960"></canvas><div class="caption"><div class="row"><b></b><span class="info"></span></div><p></p></div>';
+ const hp=document.createElement('div');hp.className='bossHP';hp.innerHTML=['Predator','Invoker'].map((n,j)=>'<div><label>'+n+'<span></span></label><div class="track"><div style="background:'+(j?'#ff91ce':violet)+'"></div></div></div>').join('');el.querySelector('canvas').after(hp);
+ $('boards').append(el);const get=k=>el.querySelector(k);get('canvas').onclick=()=>toggle();
+ return {hpWrap:hp,title:get('h2'),bars:hp.children,c:get('canvas').getContext('2d'),hp:get('.hp'),fill:get('.track div'),status:get('b'),info:get('.info'),build:get('p')};
+});
+let payouts=[],idx="double",mode=0,tracks,rows,t=0,hi,split,token=0,ready=false,playing=false,last=0,carry=0,hits=[];
+function draw(i,tick){
+ const ui=board[i],c=ui.c,fs=tracks[i],t=Math.min(tick,fs.length-1),f=fs[t],row=rows[i],mint=colors[i],zoom=false,X=0,Y=0,w=2048,h=1536,lo=0;
+ const scale2=closeup?1.25:.625;
+ const camX=closeup?Math.max(0,Math.min(1024,f.x-512)):0,camY=closeup?Math.max(0,Math.min(768,f.y-384)):0;
+ c.setTransform(scale2,0,0,scale2,-camX*scale2,-camY*scale2);
+ const ring=(x,y,r,fill,stroke,l=1)=>{c.beginPath();c.arc(x,y,r,0,Math.PI*2);if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.lineWidth=l;c.strokeStyle=stroke;c.stroke()}};
+ const line=(x,y,u,v,col,sz)=>{c.beginPath();c.strokeStyle=col;c.lineWidth=sz;c.moveTo(x,y);c.lineTo(u,v);c.stroke()};
+ c.lineCap='round';const scale=zoom?1:4;
+ const bg=c.createRadialGradient(X+w/2,Y+h/2,0,X+w/2,Y+h/2,w*.65);bg.addColorStop(0,'#17293a');bg.addColorStop(1,'#0e1925');c.fillStyle=bg;c.fillRect(0,0,2048,1536);
+ let stride=zoom?24:80;
+ for(let x=Math.max(0,Math.floor(X/stride)*stride);x<=Math.min(2048,X+w);x+=stride)for(let y=Math.floor(Y/stride)*stride;y<=Math.min(1536,Y+h);y+=stride)ring(x,y,scale*.8,'#354b60');
+ if(!zoom){c.strokeStyle='#57708b';c.lineWidth=5;c.strokeRect(0,1,2048,1534)}
+ for(const [x,y] of f.turrets){
+  c.save();c.translate(x,y);c.fillStyle='#67d9ff';c.fillRect(-23,-23,46,46);c.strokeStyle='#0d223b';c.lineWidth=4;c.strokeRect(-23,-23,46,46);ring(0,0,10,'#0d223b');c.restore()
+ }
+ for(const [x,y] of f.c)ring(x,y,zoom?4:8,blue+'bd');
+ for(const [x,y,k] of f.extra)ring(x,y,zoom?6:12,k?blue:'#51695a');
+ for(const [x,y,r,delay,theta] of f.w){
+  c.save();c.translate(x,y+(r?10:0));if(!r)c.rotate(theta);let color=delay<=0?'#ff8133dd':'#ff9a4233';
+  if(r)ring(0,0,r,color,'#ff9a42',zoom?2.3:4);
+  else{c.fillStyle=color;c.fillRect(-145,-14,290,28);c.strokeStyle='#ffad68';c.lineWidth=3;c.strokeRect(-145,-14,290,28)}c.restore()
+ }
+ for(const [x,y,r,k,vx,vy] of f.e){const shade=k===5?'#ff91ce':violet;if(k&&Number.isFinite(vx)){c.setLineDash([13,9]);line(x,y,x+vx*.25,y+vy*.25,shade,7);c.setLineDash([])}ring(x,y,zoom?r:k?36:Math.max(14,r*.76),k?shade:red,'#101722',scale);if(k){ring(x,y,r+10,'',shade,4);ring(x,y,r*.36,'#6b47aa')}}
+ for(const [x,y] of f.b)ring(x,y,zoom?4:9,white);
+ for(let j=Math.max(lo+1,t-24);j<=t;j++){
+  const prev=fs[j-1],cur=fs[j];c.globalAlpha=.65*(1-(t-j)/24);
+  line(prev.x,prev.y,cur.x,cur.y,mint,zoom?5:13)
+ }
+ c.globalAlpha=1;
+ for(const [x,y,r,vx,vy] of f.s){
+  line(x-vx*.068,y-vy*.068,x,y,'#ffb3466b',zoom?8:12);
+  c.shadowColor='#f7af46';c.shadowBlur=zoom?19:7;ring(x,y,zoom?r:13,gold);c.shadowBlur=0;
+  if(zoom)ring(x,y,6,'#fff4c0')
+ }
+ for(const age of [1,3,6,12,24]){const old=fs[t-age];if(old)ring(old.x,old.y,9,mint,'#0d1924',3)}
+ if(f.plan){
+ const [a,b,z,old,best,x1,y1,x2,y2]=f.plan;
+ c.setLineDash([15,12]);line(f.x,f.y,x1,y1,'#5de9ff',6);line(x1,y1,x2,y2,'#5de9ff',6);c.setLineDash([]);
+ ring(x1,y1,10,'#5de9ff');ring(x2,y2,15,'#112b44','#5de9ff',4);
+ }
+ const struck=f.hit>0,cPlayer=struck?red:mint;
+ c.save();c.translate(f.x,f.y);if(zoom)c.scale(.72,.72);
+ c.shadowBlur=18;c.shadowColor=cPlayer;ring(0,0,29,cPlayer);c.shadowBlur=0;
+ ring(0,0,46,'',cPlayer,5);ring(0,0,10,'#13322e');
+ if(f.a>0){let ang=[0,-90,90,180,0,-135,-45,135,45][f.a]*Math.PI/180;
+ c.rotate(ang);line(55,0,104,0,white,8);line(79,-22,104,0,white,8);line(79,22,104,0,white,8)}
+ c.restore();
+ for(let j=Math.min(t,fs.length-1+lo);j>=Math.max(t-12,lo);j--){
+ const p=fs[j];
+ if(p.hit){ring(p.x,p.y,(zoom?44:67)+(t-j)*3,'',red,zoom?3:6);c.fillStyle=red;c.textAlign='center';c.font='bold '+(zoom?33:58)+'px system-ui';c.fillText('−'+p.hit,p.x,p.y<Y+105?p.y+88:p.y-(zoom?62:98));break}}
+ if(f.still){
+  c.beginPath();c.strokeStyle=gold;c.lineWidth=8;c.arc(f.x,f.y,62,-Math.PI/2,-Math.PI/2+Math.PI*2*f.still/24);c.stroke()
+ }
+ if(f.a>=0&&f.credit){
+  c.textAlign='center';c.font='bold 55px system-ui';c.fillStyle=gold;c.fillText('+'+f.credit+' materials',Math.min(1820,Math.max(228,f.x)),f.y>155?f.y-100:f.y+130)
+ }
+ if(f.a<0){c.setTransform(.625,0,0,.625,0,0);c.fillStyle='#091019c9';c.fillRect(X,Y+h*.43,w,h*.14);c.fillStyle=white;c.textAlign='center';c.font='bold '+w*.042+'px system-ui';c.fillText(f.hp?(row.wave===20?(row.both_killed?'Bosses defeated':'Timer clear'):'Wave clear'):'Player down',X+w/2,Y+h*.53)}
+ ui.hp.textContent=f.hp+' / '+f.cap+' HP';
+ ui.fill.style.width=100*f.hp/f.cap+'%';ui.fill.style.background=f.hp<f.cap*.3?red:mint;
+ ui.status.textContent=f.a<0?(f.hp?'Cleared':'Down at '+(row.ticks/24).toFixed(2)+'s'):f.still?'Still · '+f.still+'/24':moves[f.a];
+ ui.title.textContent=models[i];
+ ui.hpWrap.hidden=!f.boss.length;
+ for(let j=0;j<2;j++){
+  let bar=ui.bars[j],v=f.boss[j];bar.hidden=v==null;
+  if(v!=null){
+   bar.querySelector('label').firstChild.nodeValue=row.wave===20?(j?'Invoker':'Predator'):row.event;
+   bar.querySelector('span').textContent=v?v.toLocaleString('en-US'):'Down';
+   bar.querySelector('.track div').style.width=(100*v/(row.wave===20?30712:row.elitehp))+'%';
+  }
+ }
+ ui.info.textContent=row.wave===20?(61424-f.boss[0]-f.boss[1]).toLocaleString('en-US')+' boss damage':(row.cash+f.m)+' materials · +'+f.income+' passive';
+ ui.build.textContent=f.loss+' HP lost · '+f.k+' kills · Armor '+row.armor+' · Ranged +'+row.ranged+' · '+row.turrets+' turrets';
+}
+let deaths=[];
+function play(on){playing=on;carry=0;last=performance.now();$('play').textContent=on?'Ⅱ Pause':'▶ Play'}
+function render(){
+ draw(0,t);draw(1,t);
+ $('scrub').value=t;$('clock').textContent=(t/24).toFixed(2)+' / '+(hi/24).toFixed(1)+' s';
+ $('split').disabled=!deaths.some(k=>k>t);
+ $('hit').disabled=!hits.some(k=>k>t);
+ $('diff').disabled=diverge<0||t===diverge;
+ const a=tracks[1],f=a[Math.min(t,a.length-1)];
+ $('zoom').setAttribute('aria-pressed',closeup);$('zoom').textContent=closeup?'Full arena':'Zoom 2×';
+ $('next').disabled=!turns.some(k=>k>t);
+ const p=f.plan,mode=group==='first'?'First prototype':models[1];
+ $('comment').textContent=mode+'   ·   '+(f.a<0?(f.hp?'Survived with '+f.hp+' HP':'Player down'):p?'Proposed '+moves[p[0]]+'    →    Played '+moves[p[1]]+'    ·    Next planned '+moves[p[2]]:idx<11||!right.endsWith('M')||((group==='corner'||group==='first')&&t<877)?'MPC inactive':'Accepted '+moves[f.a])+'   ·   '+(diverge<0?'Same moves through the shared interval.':'First difference at '+(diverge/24).toFixed(2)+' s.');
+}
+function seek(k){if(!ready)return;play(false);t=Math.max(0,Math.min(hi,k));render()}
+function toggle(){if(!ready)return;if(t===hi){t=0;render()}play(!playing)}
+async function unpack(r){
+ const stream=new Blob([Uint8Array.from(atob(bank[r.data]),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'));
+ const fs=await new Response(stream).json();
+ let loss=0,last=-99,amount=0;
+ fs.forEach((f,k)=>{loss+=f.hit;f.loss=loss;if(k&&f.income>fs[k-1].income){last=k;amount=f.income-fs[k-1].income}f.credit=k-last<13?amount:0});
+ return fs
+}
+async function choose(name,w,l,r,at=0,on=false){
+ const version=++token;play(false);ready=false;
+ const records=[cases[name][l][w],cases[name][r][w]];
+ const next=await Promise.all(records.map(unpack));
+ if(version!==token)return;
+ group=name;idx=+w;left=l;right=r;models[0]=labelFor[l];models[1]=labelFor[r];tracks=next;rows=records;hi=Math.max(...rows.map(r=>r.ticks));
+ for(const [id,value] of [['compare',l],['variant',r]]){
+  $(id).innerHTML=Object.keys(cases[name]).map(k=>'<option value="'+k+'">'+labelFor[k]+'</option>').join('');
+  $(id).value=value
+ }
+ diverge=tracks[0].findIndex((f,j)=>j<Math.min(...rows.map(r=>r.ticks))&&f.a!==tracks[1][j].a);
+ hits=[...new Set(tracks.flatMap(fs=>fs.flatMap((f,j)=>f.hit?[j]:[])))].sort((a,b)=>a-b);
+ deaths=[...new Set(tracks.flatMap(fs=>fs.flatMap((f,j)=>j&&f.boss.some((v,i)=>!v&&fs[j-1].boss[i])?[j]:[])))].sort((a,b)=>a-b);
+ turns=tracks[1].flatMap((f,j)=>f.plan&&f.plan[0]!==f.plan[1]?[j]:[]);
+ $('scrub').max=hi;$('split').hidden=!tracks[0][0].boss.length;$('split').textContent=idx===20?'Next boss kill':'Elite kill';
+ for(let k of ['main','gain','loss','first','whole','corner']){$(k).hidden=!cases[k];$(k).setAttribute('aria-pressed',k===name||name==='more'&&k==='main')}
+ $('title').textContent='Wave '+idx+' · '+rows[0].event.replaceAll('+',' + ').replace(/\b\w/g,c=>c.toUpperCase());
+ $('explain').textContent='Seed '+rows[0].seed;
+ $('shop').innerHTML=rows.map((q,i)=>'<div><b style="color:'+colors[i]+'">'+(i?'Right':'Left')+'</b> '+(idx===20?'Slingshot tiers '+q.guns+' · Started with '+q.hp_start+' HP':!q.clear?'No shop · Player down':'Spent '+q.spent+' · '+q.actions.replaceAll('_',' ').replaceAll(' leave',''))+'</div>').join('');
+ $('rail').innerHTML=tracks.map((fs,i)=>fs.map((f,j)=>f.hit?'<b style="top:'+4*i+'px;left:'+100*j/hi+'%;background:'+colors[i]+'"></b>':'').join('')).join('');
+ if(['first','corner','whole'].includes(name)){
+ $('compare').disabled=$('variant').disabled=true;
+ $('shop').innerHTML='<strong>'+({first:'First prototype',corner:'Revised corner penalty',whole:'MPC from the start of wave 15'})[name]+'</strong> · '+(name==='whole'?'Both sides start with the same 65 HP and build.':'Both follow the recorded moves until frame 877 at 36.54 seconds.')+' The charts below show the campaign test of the revised planner.';
+ if(name==='first')models[1]='First prototype';
+ }else{$('compare').disabled=$('variant').disabled=false}
+ scoreboard();t=Math.min(hi,at==null?Math.max(0,Math.min(...rows.map(r=>r.ticks))-144):at);ready=true;render();play(on)
+}
+$('main').onclick=()=>{closeup=false;$('speed').value='1';choose('main',11,'elite','eliteM',0)};
+for(let k of ['gain','loss'])$(k).onclick=()=>{closeup=false;$('speed').value='1';choose(k,+Object.keys(cases[k].elite)[0],'elite','eliteM',null)};
+for(let k of ['first','whole','corner'])$(k).onclick=()=>{closeup=k!=='whole';$('speed').value=k==='whole'?'2':'0.25'.slice(1);choose(k,15,'all','allM',k==='whole'?0:877)};
+$('next').onclick=()=>seek(turns.find(k=>k>t)??hi);
+$('zoom').onclick=()=>{closeup=!closeup;render()};
+$('compare').onchange=e=>choose(group,idx,e.target.value,e.target.value===right?left:right,t);
+$('variant').onchange=e=>choose(group,idx,e.target.value===left?right:left,e.target.value,t);
+$('diff').onclick=()=>seek(diverge);
+$('play').onclick=toggle;$('start').onclick=()=>seek(0);$('hit').onclick=()=>seek(hits.find(k=>k>t)??hi);
+$('end').onclick=()=>seek(hi);$('split').onclick=()=>seek(deaths.find(k=>k>t)??hi);
+$('scrub').oninput=e=>seek(+e.target.value);
+document.onkeydown=e=>{if(e.target.matches('select'))return;if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();seek(t+(e.key==='ArrowRight'?1:-1))}if(e.code==='Space'){e.preventDefault();toggle()}};
+function tick(now){
+ if(playing&&ready){
+  carry+=Math.min(100,now-last)*.024*Number($('speed').value);last=now;
+  if(carry>=1){
+   if(t===hi){if(idx<20&&(group==='main'||group==='more'))chooseWave(idx+1,true);else play(false)}
+   else{t=Math.min(hi,t+Math.floor(carry));carry%=1;render()}
+  }
+ }
+ requestAnimationFrame(tick)
+}
+choose('corner',15,'all','allM',877);requestAnimationFrame(tick);
+</script></html>
