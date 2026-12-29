@@ -842,11 +842,37 @@ static inline float wall(World *w,float vx,float vy){
 static inline float enemy_risk(World *w,Enemy *e,float vx,float vy){
     return danger(e->x-w->x,e->y-w->y,e->vx-vx,e->vy-vy,e->r+36)*(.25f+.25f*e->damage/w->maxhp);
 }
+#ifdef STREAMER
+// Inside the 15-unit safety margin, score a held command over a quarter
+// second. Only the first tick blends in the previous command. The rest
+// assume constant speed. Keep this read-only and consume no random draws.
+static inline float close_shot_risk(const World *w,const Shot *b,float vx,float vy){
+    const float contact=b->r+21;
+    float px=w->x,py=w->y,bx=b->x,by=b->y;
+    float closest=sq(contact+15);
+    for(int i=0;i<HZ/4;i++){
+        float x=bx-px,y=by-py;
+        float ux=i?vx:(1-w->lag)*vx+w->lag*w->vx;
+        float uy=i?vy:(1-w->lag)*vy+w->lag*w->vy;
+        px=clip(px+ux/HZ,24,w->w-24);
+        py=clip(py+uy/HZ,36,w->h-12);
+        bx+=b->vx/HZ;by+=b->vy/HZ;
+        float d2=w->detailed?swept_distance(x,y,bx-px,by-py):sq(bx-px)+sq(by-py);
+        // A first-tick impact keeps the existing maximum. Later impacts
+        // are less urgent but always cost more than a near miss.
+        if(d2<sq(contact))return .25f*(1-i/(float)(HZ/2));
+        closest=fminf(closest,d2);
+        if(bx<0 || bx>w->w || by<0 || by>w->h)break;
+    }
+    return .125f*unit((contact+15-sqrtf(closest))/15);
+}
+#endif
+
 static inline float shot_risk(World *w,Shot *b,float vx,float vy){
 #ifdef STREAMER
     // Match the bridge's quarter-second horizons for straight projectiles.
     float x=b->x-w->x,y=b->y-w->y,r=b->r+36;
-    if(sq(x)+sq(y)<sq(r))return .25f;
+    if(sq(x)+sq(y)<sq(r))return close_shot_risk(w,b,vx,vy);
     float u=b->vx-vx,v=b->vy-vy;
     float t=unit(-(x*u+y*v)/fmaxf(1,sq(u)+sq(v)));
     float d2=sq(x+t*u)+sq(y+t*v);
