@@ -59,8 +59,8 @@ def game_config(output):
             BROTATO_V4_LATE_WAVE_FOCUS="1",
             BROTATO_V4_POLICY_MODE="HANDCRAFTED",
             BROTATO_V4_UI_BUILD_PROFILE="ranged_sustain",
-            BROTATO_V4_COMBAT_DATASET=str(output / "decisions.jsonl"),
-            BROTATO_V4_UI_DATASET=str(output / "shop.jsonl"),
+            BROTATO_V4_COMBAT_DATASET="off" if os.environ.get("BROTATO_MARATHON")=="1" else str(output / "decisions.jsonl"),
+            BROTATO_V4_UI_DATASET="off" if os.environ.get("BROTATO_MARATHON")=="1" else str(output / "shop.jsonl"),
             BROTATO_V4_RESET_TIMEOUT="90",
             BROTATO_V4_STATE_TIMEOUT="30",
         )

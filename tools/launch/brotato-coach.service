@@ -1,0 +1,14 @@
+[Unit]
+Description=Brotato training and decision bubble agent
+
+[Service]
+WorkingDirectory=%h/Projects/brotato_ai_bot
+ExecStart=%h/Projects/brotato_ai_bot/.venv/bin/python -u -m tools.launch.game_agent
+Restart=on-failure
+RestartSec=5
+UMask=0077
+Nice=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

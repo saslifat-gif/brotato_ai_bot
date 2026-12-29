@@ -28,11 +28,32 @@ def vec(v):
     return (0., 0.)
 
 
+def committed_dash(enemy):
+    """Recognize a measured dash even when the attack node has no active flag.
+
+    A charger walking at ordinary speed still has is_charging. Conversely,
+    313 samples above 575 px/s in a Scissors game all lacked is_attacking.
+    Require the charge type plus observed speed in the dash range.
+    """
+    if not enemy.get("is_charging"):
+        return False
+    speed = hypot(*vec(enemy.get("velocity")))
+    if enemy.get("is_attacking"):
+        return speed >= 490
+    if enemy.get("id") == "croc" and (enemy.get("is_boss") or enemy.get("is_elite")):
+        # The native elite crossed the arena at 1,350 px/s with the
+        # charging flag set, but the attack flag stayed false throughout.
+        return speed >= 850
+    return (enemy.get("id") in {"charger", "bruiser", "horned_charger", "horned_bruiser"}
+            and speed >= 650)
+
+
 class EnemyForecast:
     def __init__(self):
         self.context = None
         self.last = {}
         self.active = []
+        self.blocked = set()
 
     def apply(self, snapshot, risks):
         now = snapshot.timestamp_ms
@@ -40,6 +61,7 @@ class EnemyForecast:
         old = self.last if self.context == context else {}
         self.last = {}
         self.active = []
+        self.blocked.clear()
         self.context = context
         if snapshot.phase != 'combat' or now < 0:
             return risks
@@ -96,6 +118,8 @@ class EnemyForecast:
                 t = min(.48, max(0., -(bx*ux+by*uy)/max(1.,ux*ux+uy*uy)))
                 gap = hypot(bx+t*ux, by+t*uy)
                 penalty = (3. if count >= 10 else 2.) * max(0.,1-gap/reach)**2
+                if penalty > .01:
+                    self.blocked.add(int(a))
                 extra[int(a)] += penalty
                 worst = max(worst, penalty)
             if worst > .05:

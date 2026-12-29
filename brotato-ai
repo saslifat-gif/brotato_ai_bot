@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Manage this checkout's Linux bot over SSH without putting secrets in arguments."""
+
+import argparse
+import fcntl
+import json
+import os
+import subprocess
+from collections import Counter
+from pathlib import Path
+
+from tools.launch import bilibili
+from v4.live_storage import has_log, open_log
+
+ROOT = Path(__file__).resolve().parent
+RUNS = ROOT / "models/live-linux"
+UNIT = "brotato-training.service"
+
+
+def selected(which):
+    pointer = RUNS / which
+    if not pointer.exists():
+        return None
+    name = pointer.read_text().strip()
+    if not name or name.startswith(".") or Path(name).name != name:
+        raise SystemExit("Invalid session name")
+    return RUNS / name
+
+
+def show(running):
+    print("Training active" if running else "Trainer stopped")
+    current = selected("current")
+    if current:
+        print(current)
+        matches = sorted(current.glob("match-*"))
+        if matches and (matches[-1] / "status.json").exists():
+            status = json.loads((matches[-1] / "status.json").read_text())
+            print(
+                f"Match {len(matches)} | wave {status['wave']} | HP {status['hp']:g} | "
+                f"{status.get('match_steps', status['steps'])} decisions | {status['updates']} updates | {status['outcome']}"
+            )
+            if status.get("match_steps") and "policy_unchanged" in status:
+                capped = "universal_reward_weighted" in status
+                print(f"Original moves {status['policy_unchanged']/status['match_steps']:.1%} | "
+                      f"Restored {status['policy_released']}/{status['policy_eligible']} "
+                      + ("disagreements | 9% combined cap" if capped else "eligible changes"))
+                if capped:
+                    print(f"Weighted rewards | Universal {status['universal_reward_weighted']:+.2f} "
+                          f"| Character {status['character_reward_weighted']:+.2f}")
+        elif running:
+            print("Waiting for the first decision.")
+        if (current / "session.json").is_file() and not running:
+            print(
+                "Last session:",
+                json.loads((current / "session.json").read_text())["state"],
+            )
+    verified = selected("verified")
+    if verified:
+        print("Verified checkpoint:", verified / "policy_final.zip")
+    if (RUNS / "stop.request").exists():
+        print("Stop requested.")
+
+
+def report():
+    root = selected("current")
+    if not root:
+        raise SystemExit("No training session yet")
+    for match in sorted(root.glob("match-*")):
+        log = match / "decisions.jsonl"
+        if not has_log(log):
+            continue
+        counts = Counter()
+        changed = Counter()
+        eligible = Counter()
+        released = Counter()
+        recorded = False
+        with open_log(log, "rt") as data:
+            for line in data:
+                if not line.endswith("\n"):
+                    break
+                record = json.loads(line)
+                wave = record["wave_number"]
+                counts[wave] += 1
+                recorded |= "policy_eligible" in record
+                eligible[wave] += bool(record.get("policy_eligible"))
+                released[wave] += bool(record.get("policy_released"))
+                changed[wave] += int(
+                    record["requested_action"] != record["final_action"]
+                )
+        print(match.name, "  Recorded movement decisions")
+        print("Wave   Decisions   Original   Changed   Restored / eligible")
+        def row(label, total, edits, kept, options):
+            detail = f"{kept:8} / {options}" if recorded else "      n/a"
+            print(f"{label:>5}  {total:9}   {1-edits/total:8.1%}   {edits/total:7.1%}   {detail}")
+        for wave in sorted(counts):
+            row(wave, counts[wave], changed[wave], released[wave], eligible[wave])
+        if counts:
+            row("Total", counts.total(), changed.total(), released.total(), eligible.total())
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument(
+        "command",
+        nargs="?",
+        default="status",
+        choices=[
+            "status",
+            "train",
+            "fresh",
+            "stop",
+            "check",
+            "logs",
+            "obs",
+            "obs-preview",
+            "obs-relay",
+            "hime-minimize",
+            "hime-show",
+            "report",
+            "combat",
+            "center",
+            "setup",
+            "live",
+            "end",
+        ],
+    )
+    cli.add_argument("--new-profile", action="store_true")
+    cli.add_argument("--games", type=int, default=1)
+    cli.add_argument("--audio", action="store_true", help="enable game sound")
+    cli.add_argument("--wave", type=int, help="show one wave in the combat report")
+    cli.add_argument("--session", help="show a recorded session in the combat report")
+    args = cli.parse_args()
+    if args.session is not None and (args.command != "combat" or not args.session
+                                     or args.session.startswith(".") or Path(args.session).name != args.session):
+        cli.error("Use combat --session with a session folder name")
+    if args.wave is not None and (args.command != "combat" or args.wave < 1):
+        cli.error("Use combat --wave with a positive wave number")
+    if args.new_profile and (args.command != "fresh" or args.games != 1):
+        cli.error("Use fresh --new-profile for one new game")
+    if args.games < 1:
+        cli.error("At least one game is required")
+    os.umask(0o077)
+    RUNS.mkdir(parents=True, exist_ok=True)
+    with (RUNS / "train.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            running = True
+        else:
+            running = False
+    if args.command == "center":
+        bilibili.open_center()
+        return
+    if args.command == "setup":
+        bilibili.configure()
+        return
+    if args.command == "report":
+        report()
+        return
+    if args.command == "combat":
+        root = RUNS / args.session if args.session else selected("current")
+        matches = sorted(root.glob("match-*/combat-events.jsonl")) if root else []
+        if not matches or not matches[-1].with_name("control-timing.jsonl").is_file():
+            raise SystemExit("No paired combat and movement records yet")
+        os.chdir(ROOT)
+        exe = str(ROOT / ".venv/bin/python")
+        options = ["--wave", str(args.wave)] if args.wave is not None else []
+        os.execl(exe, exe, "-m", "tools.launch.combat_review", str(matches[-1].parent), *options)
+    if args.command == "status":
+        show(running)
+        from tools.launch.hime_window import memory_status
+
+        memory = memory_status()
+        if memory:
+            print(memory)
+        if bilibili.active("brotato-obs-relay"):
+            print("Local OBS output to LiveHime. Check Bilibili for public status.")
+        else:
+            print("Bilibili settings saved" if bilibili.CONFIG.exists() else "Direct OBS publishing needs setup")
+            print("OBS broadcast:", bilibili.cast_state())
+        if bilibili.room_link():
+            print("Viewer page:", bilibili.room_link())
+        return
+    if args.command in ("hime-minimize", "hime-show"):
+        os.chdir(ROOT)
+        exe = str(ROOT / ".venv/bin/python")
+        os.execl(exe, exe, "-m", "tools.launch.hime_window", args.command.split("-")[1])
+    if args.command in ("obs-preview", "obs-relay"):
+        os.chdir(ROOT)
+        exe = str(ROOT / ".venv/bin/python")
+        mode = "--open-relay" if args.command == "obs-relay" else "--open"
+        os.execl(exe, exe, "-m", "tools.launch.obs_preview", mode)
+    if args.command == "obs":
+        subprocess.run([str(Path.home() / ".local/bin/steam-session")], check=True)
+        config = subprocess.check_output(
+            ["/usr/bin/python3", str(ROOT / "tools/launch/obs_linux.py")], text=True
+        ).strip()
+        runtime = os.getenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        subprocess.run(
+            [
+                "systemd-run",
+                "--user",
+                "--collect",
+                "--unit=brotato-obs.service",
+                "--setenv=DISPLAY=:41",
+                f"--setenv=XAUTHORITY={runtime}/steam-display/Xauthority",
+                "--setenv=QT_QPA_PLATFORM=xcb",
+                "--setenv=DRI_PRIME=pci-0000_01_00_0",
+                "--setenv=VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nouveau_icd.json",
+                "--setenv=vblank_mode=0",
+                f"--setenv=XDG_CONFIG_HOME={config}",
+                "/usr/bin/obs",
+                "--only-bundled-plugins",
+            ],
+            check=True,
+        )
+        print("OBS preview opened on display :41. No stream was started.")
+        return
+    if args.command == "logs":
+        os.execlp(
+            "journalctl", "journalctl", "--user", "-u", UNIT, "-n", "30", "--no-pager"
+        )
+    if args.command in {"end", "stop"}:
+        if args.command == "end":
+            bilibili.end_cast()
+        if running:
+            (RUNS / "stop.request").touch()
+            print("Stop requested. Wait for checkpoint verification before restarting.")
+        else:
+            print("Trainer is already stopped.")
+        return
+    if running:
+        raise SystemExit(
+            "A training process already holds the lock. Use ~/brotato-ai status."
+        )
+    launcher = str(ROOT / "play_linux.sh")
+    if args.command == "check":
+        os.execl(launcher, launcher, "--check")
+    options = ["--games", str(args.games)]
+    if args.command in {"train", "live"}:
+        old = selected("verified")
+        if old is None or not (old / "policy_final.zip").is_file():
+            raise SystemExit(
+                "No verified model yet. Use ~/brotato-ai fresh to initialize one."
+            )
+        options.extend(["--resume", str(old / "policy_final.zip")])
+    if args.command == "live":
+        if args.games != 1:
+            cli.error("Use one game per broadcast")
+        bilibili.confirm()
+        previous = selected("current")
+        args.audio = True
+    if args.new_profile:
+        options.append("--new-profile")
+    if args.audio:
+        options.append("--audio")
+    subprocess.run([str(Path.home() / ".local/bin/steam-session")], check=True)
+    (RUNS / "stop.request").unlink(missing_ok=True)
+    subprocess.run(
+        [
+            "systemd-run",
+            "--user",
+            "--collect",
+            "--unit=" + UNIT,
+            "--working-directory=" + str(ROOT),
+            launcher,
+            *options,
+        ],
+        check=True,
+    )
+    if args.command == "live":
+        bilibili.start_cast(lambda: selected("current"), previous)
+        return
+    print("Starting private training. Use ~/brotato-ai status or ~/brotato-ai logs.")
+
+
+if __name__ == "__main__":
+    main()

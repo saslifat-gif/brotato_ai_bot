@@ -25,7 +25,7 @@ class Learner:
             str(path), device="cpu", n_steps=ROLLOUT, batch_size=64, n_epochs=4
         )
         assert m.n_envs == 1 and m.rollout_buffer.buffer_size == ROLLOUT
-        assert m.get_env() is None  # We pause the shared simulator once per update.
+        assert m.get_env() is None
         m.set_logger(configure(str(output / "logs" / name), ["csv"]))
         m.learning_rate = 2e-5
         m.lr_schedule = lambda _: 2e-5
@@ -53,26 +53,35 @@ class Learner:
         self.start = end
         self.steps += 1
         m.num_timesteps += 1
-        if not buffer.full:
-            return
+        if buffer.full:
+            self.commit_rollout(next_obs, end, game)
+
+    def commit_rollout(self, next_obs, end, game):
+        """The regular practice runner waits for the new policy."""
         game.set_training_paused(True)
         try:
-            with torch.no_grad():
-                last = m.policy.predict_values(m.policy.obs_to_tensor(next_obs)[0])
-            buffer.compute_returns_and_advantage(last_values=last, dones=np.array([end]))
-            m.train()
-            m.logger.dump(self.steps)
-            current = weights(m)
-            if current == self.previous:
-                raise RuntimeError(f"{self.name} update produced no change")
-            self.previous = current
-            self.updates += 1
-            buffer.reset()
-            if self.updates == 1 or self.updates % 5 == 0:
-                self.save(f"{self.steps:06d}")
-            print("Update", self.name, self.updates, self.steps, current[:12], flush=True)
+            self.train_rollout(next_obs, end)
         finally:
             game.set_training_paused(False)
+
+    def train_rollout(self, next_obs, end):
+        """Consume one complete rollout with exclusive access to the training model."""
+        m = self.model
+        buffer = m.rollout_buffer
+        with torch.no_grad():
+            last = m.policy.predict_values(m.policy.obs_to_tensor(next_obs)[0])
+        buffer.compute_returns_and_advantage(last_values=last, dones=np.array([end]))
+        m.train()
+        m.logger.dump(self.steps)
+        current = weights(m)
+        if current == self.previous:
+            raise RuntimeError(f"{self.name} update produced no change")
+        self.previous = current
+        buffer.reset()
+        if self.updates == 0 or (self.updates + 1) % 5 == 0:
+            self.save(f"{self.steps:06d}")
+        self.updates += 1
+        print("Update", self.name, self.updates, self.steps, current[:12], flush=True)
 
     def save(self, tag):
         path = self.output / f"{self.name}_{tag}.zip"

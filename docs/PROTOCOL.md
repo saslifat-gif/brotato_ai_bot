@@ -34,7 +34,15 @@ Game to trainer:
 
 Trainer to game:
 
-- `action`: sequence and discrete movement action `0..8`.
+- `action` carries a sequence and a discrete movement action `0..8`.
+  A fresh Soldier session advertising `stop_steps = 2` accepts one
+  optional `stop_exit` direction (1–8) on an idle input. In the absence
+  of a newer movement command the bridge uses idle for two normal physics
+  steps, then that direction. The original sequence and idle acknowledgement
+  stay unchanged. The state repeats `stop_exit` and the first release frame
+  in `released_at` (−1 until used). A new command cancels that plan.
+  A reconnect resends only the primary action. Menu and reset messages
+  clear any pending exit.
 - `ui_action`: activates one currently visible and enabled game button by the
   exact node identifier advertised in the latest state.
 - `reset`: releases movement control before the trainer uses an advertised

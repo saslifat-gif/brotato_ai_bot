@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from math import hypot
 from typing import Any, Mapping, Protocol
 
@@ -147,7 +148,7 @@ def _elite_escape(payload, threats, risks, action, previous_action):
 
 class FinalActionTransport(Protocol):
     def _write_final_action(
-        self, action: int, sequence: int, timeout_sec: float = 10.0
+        self, action: int, sequence: int, timeout_sec: float = 10.0, *, stop_exit: int = 0
     ) -> None: ...
 
 
@@ -170,11 +171,18 @@ class FinalActionArbiter:
         self.safety_shield = safety_shield
         self.trajectory_guard = trajectory_guard
         self._orbit = None
+        self.policy_fraction = 0.
+        self._budget_context = None
+        self._recent_overrides = deque()
+        self._move_count = 0
         self.crowd_recovery_guard = crowd_recovery_guard
 
     def reset(self) -> None:
         self.enemy_forecast = EnemyForecast()
         self._orbit = None
+        self._budget_context = None
+        self._recent_overrides.clear()
+        self._move_count = 0
         self.crowd_recovery_guard.reset()
         self.material_tracker.reset()
         self._idle_context = None
@@ -217,6 +225,30 @@ class FinalActionArbiter:
         self._idle_ms = 0.0
         return min(candidates, key=lambda key: risks[key].total), elapsed
 
+    def _spend_override(self, snapshot, requested, guard, risks, blocked, urgent):
+        """Share one hard movement budget across all six intervention stages."""
+        context = (snapshot.session, snapshot.wave_number)
+        if self._budget_context != context:
+            self._budget_context = context
+            self._wave_count = self._wave_spent = 0
+        self._wave_count += 1
+        self._move_count += 1
+        recent = self._recent_overrides
+        while recent and self._move_count - recent[0] >= 100:
+            recent.popleft()
+        if (guard == requested or len(recent) >= 9 or
+                100*(self._wave_spent+1) > 9*self._wave_count):
+            return False
+        a, b = risks[requested], risks[guard]
+        urgent |= (requested in blocked or a.indicator > b.indicator
+                   or a.projectile_total > b.projectile_total + .10
+                   or a.total > b.total + .65)
+        if not urgent:
+            return False
+        self._wave_spent += 1
+        recent.append(self._move_count)
+        return True
+
     @native_decision_scope
     def apply(
         self,
@@ -253,14 +285,27 @@ class FinalActionArbiter:
                 payload.get("attack_indicators") or payload.get("projectiles")
             )
         )
-        protect = protect or bool(self.enemy_forecast.active)
+        blocked = self.enemy_forecast.blocked if self.safety_shield.enabled else ()
+        if self.enemy_forecast.active and not protect:
+            # A charge across one side of the map need not close every lane.
+            # Keep the old veto for a tight escape or a move without a
+            # second-turn trajectory check.
+            player = payload.get("player") or {}
+            cap = player.get("max_health") or 0
+            protect = (not self.trajectory_guard or snapshot.wave_number >= 20
+                       or payload.get("attack_indicators") or not cap
+                       or (player.get("health") or 0) < .72 * cap
+                       or sum(a != 0 and a not in blocked and r.indicator <= 0
+                              and r.projectile_total < .02 and r.total-r.ranged_spacing <= .20
+                              for a, r in risks.items()) < 2)
+            protect = bool(protect)
         if protect:
             # Never let a saved material target redirect a boss escape.
             self.material_tracker.reset()
         else:
             final_action = self.material_tracker.apply(
                 payload, risks, final_action,
-                recovery=self.crowd_recovery_guard.active,
+                recovery=self.crowd_recovery_guard.active, blocked=blocked,
             )
         if self.crowd_recovery_guard.active and self.crowd_recovery_guard.safe_zone.target is not None:
             target = self.crowd_recovery_guard.safe_zone.target
@@ -284,12 +329,35 @@ class FinalActionArbiter:
             final_action = _elite_escape(payload, threats, risks, final_action, previous_action)
         elite_override = final_action != before_escape
         before_guard = final_action
+        tactic = ""
+        input_delay_s = None
+        stop_exit = 0
         if self.trajectory_guard and snapshot.phase == "combat" and self.safety_shield.enabled:
             from brotato_ai.control.trajectory import Orbit, avoid_contact
             if self._orbit is None:
                 self._orbit = Orbit()
-            final_action = avoid_contact(payload, risks, final_action, previous_action, self._orbit)
+            pickup = (None if protect or self.crowd_recovery_guard.active or idle_override
+                      else self.material_tracker.target)
+            final_action = avoid_contact(payload, risks, final_action, previous_action, self._orbit,
+                                         collecting=material_override and not idle_override,
+                                         interval_ms=state_interval_ms, blocked=blocked, pickup=pickup)
+            tactic = self._orbit.tactic
+            input_delay_s = self._orbit.input_delay_s
+            if final_action == 0:
+                stop_exit = self._orbit.stop_exit
         trajectory_override = final_action != before_guard
+        guard_action, guard_tactic = final_action, tactic
+        limited = self.policy_fraction > 0 and snapshot.phase == "combat"
+        eligible = limited and requested != guard_action
+        spent = limited and self._spend_override(
+            snapshot, requested, final_action, risks, blocked,
+            bool(idle_override or self.crowd_recovery_guard.anti_stall_active and not requested))
+        released = eligible and not spent
+        if limited and not spent:
+            stop_exit = 0
+        if released:
+            final_action = requested
+            tactic, stop_exit = "", 0
         if elite_override or trajectory_override:
             self._idle_context = None
             self._idle_ms = 0.0
@@ -327,7 +395,13 @@ class FinalActionArbiter:
             requested_risk=requested_risk,
             hazard_risk=hazard_risk,
             applied_risk=applied_risk,
-            source=source,
+            source="policy" if released else source,
+            guard_action=guard_action,
+            guard_source=source,
+            guard_tactic=guard_tactic,
+            policy_fraction=self.policy_fraction,
+            policy_eligible=bool(eligible),
+            policy_released=released,
             recovery_active=recovery_active,
             safe_zone_target=self.crowd_recovery_guard.safe_zone.target,
             clearable_enemy_count=self.material_tracker.forecast.clearable_count,
@@ -354,6 +428,9 @@ class FinalActionArbiter:
             } if threats and payload.get("player") else None,
             idle_escape_ms=self.crowd_recovery_guard.idle_escape_ms,
             tactical_state=self.crowd_recovery_guard.state_name,
+            battle_tactic=tactic,
+            input_delay_s=input_delay_s,
+            stop_exit=stop_exit,
             escape_remaining=int(self.crowd_recovery_guard.remaining),
             escape_side=int(self.crowd_recovery_guard.escape_side),
             escape_remaining_ms=float(getattr(self.crowd_recovery_guard, "remaining_ms", 0.0)),
@@ -372,9 +449,11 @@ class FinalActionWriter:
         self.write_count = 0
 
     def write(self, trace: DecisionTrace, sequence: int) -> None:
+        timed = {"stop_exit": trace.stop_exit} if trace.stop_exit else {}
         self.transport._write_final_action(
             trace.decision.applied_action,
             int(sequence),
             timeout_sec=self.timeout_sec,
+            **timed,
         )
         self.write_count += 1

@@ -9,6 +9,8 @@ import pytest
 BRIDGE = Path(__file__).resolve().parents[2] / "v4/mod/Lifat-BrotatoRLBridge/bridge.gd"
 SCENE = """extends SceneTree
 var _property_name_cache = {}
+var _fresh_training = true
+var _shop_numbers = {}
 class Crate:
     extends PanelContainer
     var _item_data = {"my_id": "item_hourglass", "name": "ITEM_HOURGLASS"}
@@ -36,6 +38,14 @@ func _initialize():
     ok = ok and _is_horde_wave(run_data,14) and not _is_horde_wave(run_data,11)
     ok = ok and not _is_horde_wave({},14) and not _is_horde_wave(null,14)
     ok = ok and not _is_horde_wave({"elites_spawn":[null,[],[14,0,5381]]},14)
+    var first = {"my_id":"weapon_pruner_1", "weapon_id":"weapon_pruner", "stats":{"damage":10},
+                 "sets":[{"my_id":"set_support","set_bonuses":[[{"key":"stat_harvesting","value":5}]]}],
+                 "upgrades_into":{"my_id":"weapon_pruner_2","stats":{"damage":15}}}
+    var offer = _item_policy_data(first, 32)
+    ok = ok and offer["id"] == "weapon_pruner_1" and offer["price"] == 32
+    ok = ok and _shop_numbers["weapon_pruner_2"]["damage"] == 15
+    ok = ok and _shop_numbers["set_support"][0]["stat_harvesting"] == 5
+    ok = ok and first["stats"]["damage"] == 10 and _shop_numbers.size() == 3
     quit(0 if ok else 1)
 """
 
@@ -44,7 +54,7 @@ func _initialize():
 def test_crate_and_horde_schedule(tmp_path):
     source = BRIDGE.read_text(encoding="utf8")
     parts = []
-    for name in ("_ui_choice_data","_ui_role","_item_policy_data","_property",
+    for name in ("_ui_choice_data","_ui_role","_item_policy_data","_read_weapon_numbers","_property",
                  "_property_names","_first_property","_is_horde_wave"):
         i = source.index("func " + name + "(")
         parts.append(source[i:source.index("\nfunc ",i)])

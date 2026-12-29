@@ -18,9 +18,10 @@ def test_only_fresh_warning(name):
     assert f.apply(scene(0,0,name),risks)==risks
     r = f.apply(scene(40,1,name), risks)
     assert r[0].enemy>1 and r[1].enemy<r[0].enemy and f.active
+    assert 0 in f.blocked and 1 not in f.blocked
     for i in range(80,721,40):
         r = f.apply(scene(i,1,name),risks)
-    assert r==risks and not f.active
+    assert r==risks and not f.active and not f.blocked
 
 
 def test_no_stale_or_unknown():
