@@ -1438,3 +1438,268 @@ with the source on about 84–85% of the top actions in distillation.
 Repeated seeds, exploratory actions and the small number of finishes
 limit what these results say about the full actor. There was no separate
 evaluation or manual change to the live checkpoint.
+
+### One hour on wave 20 only
+
+For the next training window, [the wave 20 trainer](../tools/launch/streamer_boss_train.py)
+starts directly from the two recorded Danger 5 Streamer openings with
+six Slingshots. The shop exits provide the actual weapon tiers, inventory
+and stats. Opening observations provide HP, armor and wallet. The bag
+carries over from the recorded game. The trainer infers level from the
+number of upgrade choices and starts fractional XP at zero. It skips the
+shop fitter, all fights in waves 1–19 and the full campaign evaluation.
+The compact movement fit uses exclusively wave 20 snapshots.
+
+Each pair shares a shuffled, balanced batch of opening builds, boss
+distances, random bearings and combat seeds. Invoker and Predator enter
+after 1.5 seconds. The two recordings end before the full 90 seconds, so
+normal enemy arrivals use estimated wave 20 rates. The run reports
+defeating both bosses and surviving the timer separately. Neither result
+establishes a win in the game.
+
+Each update has 12 pairs of opposite perturbations. With two builds,
+that gives 384 fights per update. Each block of 28 updates covers all
+seven reward profiles four times. The highest mean common training score
+over a complete block identifies the update saved at the end. This is an
+exploratory training estimate. There is no separate checkpoint evaluation.
+
+The trainer writes `run.json`, `training.jsonl`, `blocks.jsonl` and
+`progress.json` to `models/arena/streamer/<session>/wave20/`.
+The final files are `wave20.zip` and `training-choice.json`. The viewer
+card reads the progress of the run assigned to that session if the game
+ends in a loss. That intermission skips the normal training pipeline even
+if the dedicated run has already ended. Subsequent sessions keep the
+ordinary schedule. The specialist stays offline. The current live policy,
+shop weights and movement override limit remain unchanged.
+
+The 29 December run started from the preceding warning fit. The local
+capture process fell behind at four workers, so this run's user service
+was limited to 75% of one CPU during gameplay. Use the existing storage
+guard and check capture headroom when running on a shared host.
+
+### Wave 20 training throughput
+
+The trainer reuses the rollout workers for the full fit. Each job carries
+the current movement coefficients, profile and seed. Each worker returns
+the two scores and the final wave's totals. Results stay in pair order.
+The display uses completed fights over the last 30 seconds, or the time
+since worker startup if shorter. `mean_starts_per_s` includes the full
+elapsed training budget, including worker changes.
+
+The 29 December intermission yielded the following consecutive training
+samples. Each row covers 800 updates, or 307,200 completed fights.
+
+| Workers and scheduling | Updates | Wall seconds | Fights/s | Mean fight seconds |
+| --- | --- | ---: | ---: | ---: |
+| 4 workers created per update, idle | 4,088–4,887 | 166.45 | 1,846 | 55.70 |
+| 12 persistent workers, idle | 6,147–6,946 | 61.92 | 4,962 | 55.60 |
+| 12 persistent workers, normal, maximum CPU weight | 7,047–7,846 | 59.89 | 5,129 | 55.10 |
+
+The last interval begins 100 updates after the second handover to exclude
+startup time. Its eight 100-update intervals ranged from 5,090 to 5,166
+fights/s. These measurements use different seeds and changing weights.
+They measure throughput during training. They do not establish a change
+in playing strength. The last service used CPU weight 10,000, nice 0 and
+no CPU quota while the game was closed. The local OBS preview showed
+60 FPS and zero dropped frames. The CPU sensor read about 94 °C.
+
+For a paused fit at a complete update boundary, use `--resume` with the
+same session, source, seed and duration. Only the worker count may change.
+The trainer takes an exclusive file lock and checks the original arena,
+model, fit and journals before continuing. It recovers the current and
+best coefficients, incomplete block and totals, and advances the random
+generator through the logged draws. Paused time counts toward the same
+deadline. Worker changes are recorded in `workers.jsonl`. The default
+pool size is capped at four during gameplay and twelve after verification.
+
+### Large predictor on recorded wave 20 builds
+
+On 29 December the [offline comparison](../tools/launch/streamer_boss_large.py)
+ran the [Boss Lab predictor](https://github.com/saslifat-gif/brotato_ai_bot/tree/17e8adc9d3c9552960cfcfb4226852b0ad5d4094/tools/boss_lab)
+on two recorded Streamer builds with 55 and 47 HP. Invoker and Predator
+each started with 30,713 HP. Each group used 1,024 identical openings
+across the four policies, split evenly between builds and between two
+recorded pairs of boss distances. Each batch randomized the angles. The
+predictor used six intervals at 24 Hz and the published penalty of 12.
+
+| Movement weights | Predictor | Clears | Both bosses defeated | Timer clears | Hits/min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Training update 5,628 | Off | 382 | 149 | 233 | 6.97 |
+| Training update 5,628 | Large | 648 | 243 | 405 | 5.21 |
+| Boss Lab example | Off | 1 | 0 | 1 | 12.65 |
+| Boss Lab example | Large | 1,023 | 0 | 1,023 | 1.10 |
+
+The compact training actor gained 390 clears and lost 124 on paired
+starts. The net increase was 26.0 percentage points, with an approximate
+95% paired margin of 4.0 points across these starts. The two batches
+separately gained 27.1 and 24.8 points. Of the 243 double kills with the
+large predictor, 225 used the 55 HP build. The Boss Lab example with the
+same predictor had both bosses still alive in every run.
+
+These measurements cover the simulation only. Predator's rotating shots
+are missing in this arena and all four groups recorded zero projectile
+damage. The two builds and two encounter geometries also limit transfer.
+The comparison leaves the running trainer, live model and shop unchanged.
+
+Use the commit above for both `env.c` and `large.pt`. The adapter verifies
+their hashes and creates its own library. The local session was
+`20261229-132838-s2spd8on`. From the repository root, the following
+commands use a new output directory for each arm and seed.
+
+```sh
+session=models/arena/streamer/20261229-132838-s2spd8on
+lab=models/arena/streamer/boss-lab-17e8adc
+export PYTHONPATH=src:. OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+for seed in 12292026 1202914077
+do
+    .venv/bin/python -m tools.launch.streamer_boss_large "$session/wave20" "$lab" "$session/arena-$seed" --seed "$seed" --update 5628
+    .venv/bin/python -m tools.launch.streamer_boss_large "$session/wave20" "$lab" "$session/lab-$seed" --seed "$seed" --lab-head
+done
+```
+
+### One real Streamer game with the Boss Lab example and Large
+
+On 29 December the wave 20 trainer stopped after 34,531 updates and
+13,259,904 completed fights. Its best complete block ended at update
+32,368. The checkpoint is archived separately. The live trial used
+the example movement weights from the pinned `env.c` and the pinned
+`large.pt` on every wave. The shop and the general profile were frozen
+as usual. The arena PPO file is retained for checkpoint continuity.
+All movement requests in this trial come from the Boss Lab pair.
+
+The live bridge reads current positions, velocities and warnings. For
+each of nine actions it projects six intervals of 1/24 second. Each
+interval has four features. The actor samples once from the softmax of
+the local compact movement logits minus 12 times the predicted contact
+probability. It uses the previous applied action within a wave and resets
+that input at the next wave. The shared 9% limit still applies after the
+sample. There are no optimizer steps or simulated games during inference.
+
+To request one repeat, put both pinned files in
+`models/arena/streamer/boss-lab-17e8adc/`. From the repository root,
+run the following during the intermission after a verified Streamer
+Danger 5 loss, before the next game starts.
+
+```sh
+parent=$(cat models/live-linux/verified)
+PYTHONPATH=src:. .venv/bin/python -m v4.streamer_large --once-after "$parent"
+```
+
+The command prepares one movement request for the existing frozen
+Streamer launcher. It leaves the trainer, game and broadcast controls
+alone. The next eligible game must have that exact parent. Its session
+archives the request and the three artifacts in `boss-lab/`. The result
+verifier checks all three hashes and requires one Large prediction per
+combat decision. The persistent arena selection stays unchanged.
+
+#### First live trial on 29 December
+
+The previous game ended on wave 12. The comparison covers the 11 waves
+completed in both games. Kills come from the end-of-wave counters before
+the first shop or upgrade decision. Material gain sums those opening
+balances minus the wave opening balances, starting at 30. Damage
+sums observed HP drops before recovery. Timing covers recorded prediction
+calls during combat, excluding shop actions.
+
+| Real game, waves 1–11 | HP drops | HP lost | Kills | Material gain | Median prediction | 95th percentile |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous, `20261229-132838-s2spd8on` | 7 | 80 | 2,192 | 1,102 | 3.392 ms | 6.129 ms |
+| Large, `20261229-143425-iuxkidt2` | 2 | 20 | 2,217 | 1,070 | 1.066 ms | 2.057 ms |
+
+Large survived the wave 11 Mantis on time. Both games entered wave 12
+at 36/36 HP. The builds and schedules differed, including the presence of
+an elite on wave 11. These two observations cannot establish a clear rate
+or isolate the effect of the predictor.
+
+The save confirmed a death on wave 20 with 33.87 seconds remaining.
+The run used normal speed and 60 Hz physics, with no retries or live
+updates. Large supplied all 24,317 requests. The shared safeguards changed
+1,326 (5.45%) and changed at most nine in any 100 decisions.
+
+The final wave started with 48 HP and 8 armor. The player lost HP seven
+times to enemy projectiles, for 141 HP of recorded loss including recovery
+between hits. For each loss, matching the contact IDs to the projectile
+samples in the preceding seven frames found moving shots whose reported
+velocities were zero. All 82 matched samples had this issue. The fatal
+projectile moved 323.8 world units over 263 ms between the first and
+last samples. All six final policy requests and applied actions were
+stationary. The bridge passed the zero velocities into the forecast.
+
+The earlier simulation recorded zero projectile damage in every arm.
+The discrepancy makes projectile motion an important gap to investigate.
+The match cannot establish whether velocity estimates from consecutive
+positions would have prevented the death.
+
+#### Large with measured projectile motion
+
+Large now keeps one observation per hostile projectile, keyed by its
+runtime ID, type and owner. When the bridge velocity is missing or below
+1 world unit/s, two observations give a velocity from the displacement
+divided by elapsed physics time. Bridge timestamps are a fallback for
+records missing a physics frame. A wave change, missing observation,
+nonpositive interval, gap over 150 ms, increasing lifetime or apparent
+speed over 4,000 units/s breaks the estimate. The last two checks guard
+against a pooled object reappearing elsewhere.
+
+Both the compact logits and the 216 inputs to Large receive the corrected
+velocity. They still project a straight path until the next observation.
+The action distribution, weights, movement cap, shared safeguards and shop
+stay unchanged. The original bridge readings remain available. The
+`shot_tracking` counters in `status.json` count observations, so one
+bullet can appear many times. The damage log records the estimate as
+`forecast_velocity` alongside the raw `velocity` when correction was needed.
+
+On the first game's seven recorded final-wave hit traces, matching each
+tick to its physics frame recovered 70 velocities from 82 observations.
+The other 12 were the first sightings in those short traces. All seven
+traces included motion. The last two samples of the fatal shot were
+two physics frames apart at 60 Hz. The position change of (8.862, 41.554)
+units gave a velocity of (266, 1,247) units/s. The projected closest
+approach to a stationary player was 21 units after 50 ms, within the
+combined collision radius of 38. This only measures detection.
+
+For that shot alone, the native adapter's maximum bullet proximity over
+the six intervals for staying still first became positive 233 ms before
+the recorded collision with the estimate, compared with 18 ms using
+the zero reading. The difference is 215 ms in this trace. The calculation
+uses the contact timestamp, the publication times of the last six
+decisions and the same player position and previously applied action
+for both inputs. The feature measures proximity. It cannot predict which
+action would have been sampled in the full encounter.
+
+To repeat a completed Large game without any fitting, use the same
+verified loss and handoff command above while the regular loop is
+stopped. Run `python -m tools.launch.streamer_final --large-once-after
+"$parent"` in the project environment. The launcher checks the parent,
+predictor, head, arena file and shop. It plays one whole game and verifies
+the result. A loss ends the job without an intermission fit or another game.
+Victory keeps the existing verified end-of-stream procedure.
+
+#### Verified Danger 5 clear with tracking
+
+The next game, `20261229-145728-3i6xo1qv`, completed the original
+profile's 50th Danger 5 clear on 29 December. Large played all 20 waves
+at 60 Hz and normal speed with the same frozen predictor, movement head
+and shop. It made 25,139 requests, with 1,415 changes (5.63%), at most
+nine in any rolling 100. Training updates and retries were both zero.
+The game used the same Invoker and Predator pairing as the previous loss.
+
+| Final wave | Previous | With tracking |
+| --- | ---: | ---: |
+| Starting HP | 48 | 51 |
+| Armor | 8 | 6 |
+| HP drops | 7 | 0 |
+| Time survived | 56.13 s | 90.00 s |
+| Ending HP | 0 | 52 |
+
+The tracker supplied 17,109 corrected projectile readings on wave 20.
+Predator died in combat about 9.7 seconds before the timer expired.
+Invoker had 5,861 HP at the last sample and its death event was marked
+as cleanup. The game ended by survival. Equipment, spawn positions and
+enemy schedules varied between games. This pair demonstrates one real
+clear with the fix and does not isolate its effect on the win rate.
+
+The game's `boss-lab/` folder holds the exact predictor, head and native
+library. The shop is in `shop-frozen.json`. The verifier checked the
+save and frozen model hashes. The one-game process ended without
+starting another fit.

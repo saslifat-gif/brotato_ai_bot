@@ -35,9 +35,17 @@ STATS = ('entered','cleared','seconds','kills','materials','passive','bag','hp_l
          *(f'hp_lost_{kind}' for kind in LOSS_SOURCES))
 
 
-def simulate(lib, catalog, menus, seed, actor, reward, links, escape):
-    n = len(menus)
-    builds = [Loadout() for _ in menus]
+def simulate(lib, catalog, menus, seed, actor, reward, links, escape, *, final_builds=None):
+    if final_builds is None:
+        builds = [Loadout() for _ in menus]
+        waves = range(1,21)
+    else:
+        # Direct boss practice has no preceding fights, income or shops.
+        if menus or not final_builds:
+            raise ValueError('Expected only recorded final-wave loadouts')
+        builds = final_builds
+        waves = (20,)
+    n = len(builds)
     routes = [catalog.route(Random(seed+i)) for i in range(n)]
     active = np.ones(n, bool)
     values = np.zeros((20,len(STATS)))
@@ -45,13 +53,15 @@ def simulate(lib, catalog, menus, seed, actor, reward, links, escape):
     actor = np.ascontiguousarray(actor, np.float32)
     if actor.shape != (9,35) or not np.isfinite(actor).all():
         raise ValueError('Bad movement weights')
-    for wave in range(1,21):
+    for wave in waves:
         if not active.any():
             break
         length = duration(wave)
         ticks = length*sim.HZ
         inputs, options = zip(*(opening(b, wave, roll_crit=True) for b in builds))
         rows = np.stack(inputs)
+        if final_builds is not None and np.any(rows[:,0]!=20):
+            raise ArithmeticError('Non-final row in boss training')
         rows[~active,5] = 0
         entries = rows.copy()
         arrivals = np.zeros((n,ticks,2), np.float32)
@@ -115,15 +125,14 @@ def simulate(lib, catalog, menus, seed, actor, reward, links, escape):
                                *detail[2:11],detail[12],detail[13],*opening_stats,*changes,
                                int(wave in routes[i][0]),int(wave in routes[i][1]),*r[12:19],detail[11],
                                *r[20:28],r[20]-r[5],r[5],*by_source[i])
-    # No restart or replacement for a failed campaign. Unreached waves
-    # contribute zero to the same fixed twenty-wave denominator.
-    return total/(20*n), common/(20*n), values
+    # Count all scheduled waves, including any a campaign did not reach.
+    return total/(len(waves)*n), common/(len(waves)*n), values
 
 
-def late_rates(rows):
+def combat_rates(rows):
     """Use exposure time for hits and the number of route probes for closures."""
     totals = Counter()
-    for row in rows[10:]:
+    for row in rows:
         totals.update(row)
     seconds = totals['seconds']
     probes = totals['exit_checks']
@@ -139,6 +148,10 @@ def late_rates(rows):
                 contact_fraction=totals['contact_ticks']/(sim.HZ*seconds) if seconds else None,
                 closed_fraction=[totals[key]/probes if probes else None
                                  for key in ('closed_050','closed_100','closed_150')])
+
+
+def late_rates(rows):
+    return combat_rates(rows[10:])
 
 
 def report(data):

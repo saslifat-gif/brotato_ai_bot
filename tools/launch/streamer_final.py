@@ -136,6 +136,21 @@ def run():
     session=RUNS/(RUNS/'current').read_text().strip()
     restarting=sys.argv[1:]==['--restart-trained']
     resuming=sys.argv[1:]==['--resume-window']
+    once=sys.argv[1:2]==['--large-once-after']
+    if once:
+        if sys.argv[2:]!=[session.name] or active(TRAINER):
+            raise RuntimeError('Expected an idle verified parent for one Large game')
+        request=read(RUNS/'streamer-large-once.json')
+        trial=read(session/'config.json')['arena_trial']
+        movement=trial['movement']
+        if (request['parent']!=session.name or request['predictor']!=movement['sha256']
+                or request['head']!=movement['head'] or request['commit']!=movement['commit']
+                or read(ARENA/'shop-active.json')['sha256']!=trial['shop']['sha256']
+                or read(ARENA/'play.json')['sha256']!=trial['sha256']):
+            raise ValueError('Expected the same Large predictor, movement head and frozen shop')
+        parent=session
+    elif sys.argv[1:] and not (restarting or resuming):
+        raise SystemExit('Unknown Streamer launch mode')
     if resuming and (active(TRAINER) or read(session/'verified-game.json')['result']!='death'
                      or not (ARENA/session.name/'fit-00').is_dir()):
         raise RuntimeError('Expected a stopped offline intermission')
@@ -153,7 +168,10 @@ def run():
             stop()
             time.sleep(2)
         result=verify(session)
-        if restarting:
+        if once and session==parent:
+            if result['character']!=CHAR or result['result']!='death':
+                raise ValueError('Expected a verified Streamer loss')
+        elif restarting:
             restarting=False
         elif result['character']==CHAR:
             if finished(session,result,announce=not resuming):
@@ -163,6 +181,9 @@ def run():
                     subprocess.run([sys.executable,'-u','-m','tools.launch.streamer_end',session.name],
                                    cwd=BASE,check=True)
                 break
+            if once:
+                print('Large game finished. No intermission training or restart.',flush=True)
+                return
             resuming=False
             subprocess.run([sys.executable,'-u','-m','tools.launch.streamer_window',session.name],
                            cwd=BASE,check=True)

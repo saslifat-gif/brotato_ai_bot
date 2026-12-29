@@ -4,21 +4,56 @@ import json, os, sys, time, traceback
 from v4.practice.runtime import atomic_json
 from v4.live_storage import require_arena_space
 
+
+def follow_wave20(session,progress):
+    """Use the direct fit tied to this match as its entire intermission."""
+    dest=session/'arena-progress.json'
+    state=dict(mode='wave20_only',character='character_streamer',phase='prepare',
+               episodes=0,progress=0.,elapsed=0.,seconds_budget=3600,waves='20')
+    while True:
+        if (session.parent/'stop.request').exists():
+            return
+        try:
+            current=json.loads(progress.read_bytes())
+            if (current['mode']!='wave20_only' or current['training_waves']!=[20]
+                    or current['tested']!=0 or current['character']!='character_streamer'):
+                raise ValueError('Invalid final-wave training report')
+            # Do not copy weights, paths, or checkpoint metadata to the card.
+            state={k:v for k,v in current.items() if k not in ('theta','best_theta','checkpoint')}
+            if state['phase'] in ('fit','prepare') and time.time()-progress.stat().st_mtime>90:
+                state['phase']='fallback'
+        except (OSError,KeyError,ValueError):
+            traceback.print_exc()
+            state['phase']='fallback'
+        atomic_json(dest,state)
+        if state['phase'] not in ('prepare','fit'):
+            print('Wave 20 only',state['phase'],state['episodes'],'offline starts',flush=True)
+            time.sleep(7)
+            return
+        time.sleep(1)
+
+
 def main(name):
     t=time.monotonic()
     os.umask(0o077)
     session=Path('models/live-linux')/name
     report=session/'arena-progress.json'
     out=Path('models/arena/streamer')/name
+    game=json.loads((session/'verified-game.json').read_bytes())
+    if game['character']!='character_streamer' or game['result']!='death' or game['danger']!=5:
+        raise ValueError('Expected a completed loss')
+    boss=out/'wave20'/'progress.json'
+    if boss.is_file():
+        # Scoped to this session. No shop fit, all-wave comparison, or
+        # campaign replay, even if the direct fit ended before this loss.
+        follow_wave20(session,boss)
+        return
     require_arena_space(out)
     # A stopped numerical pass may already have recorded profiles. Keep the
     # original evidence and shop files intact when resuming this intermission.
     if (out/'fit-00').exists():
         out=out/f'refit-{time.time_ns()}'
     out.mkdir(parents=True,exist_ok=True)
-    game=json.loads((session/'verified-game.json').read_bytes())
-    if game['character']!='character_streamer' or game['result']!='death' or game['danger']!=5:
-        raise ValueError('Expected a completed loss')
     state=dict(character=game['character'],phase='prepare',waves='1 至 7',progress=0.,
                episodes=0,completed=0,profiles=6,tested=0)
     def write():

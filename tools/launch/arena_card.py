@@ -24,6 +24,35 @@ def render(d):
     text(1800,82,'危险 5     /     仅离线学习',36,gray,False,'rm')
     draw.line((120,138,1800,138),fill='#3C455D',width=2)
     phase=d['phase']
+    if streamer and d.get('mode')=='wave20_only':
+        label={'prepare':'准备训练','fit':'双首领训练','ready':'训练完成',
+               'stopped':'训练停止','fallback':'训练中断'}.get(phase,'双首领训练')
+        text(120,210,'网络主播  ·  仅第 20 波  ·  '+label,65)
+        elapsed=max(0,int(d['elapsed']))
+        text(1800,212,f'{elapsed//60:02d}:{elapsed%60:02d}',72,gold,True,'rm')
+        fraction=max(0.,min(1.,d['progress']))
+        box(120,286,1680,20,'#353E55',10)
+        if fraction>.001:
+            box(120,286,round(1680*fraction),20,mint,10)
+        text(120,351,f"每局最多 90 秒    /    轮换 7 组奖励参数    /    训练预算 {d['seconds_budget']/60:g} 分钟",34,gray)
+        text(1800,351,f'{fraction:.1%}',43,mint,True,'rm')
+        rows=[('模拟第 20 波',f"{d['episodes']:,}"),
+              ('模拟通过率',f"{d.get('clear_rate',0):.2%}"),
+              ('训练速度（局 / 秒）',f"{d.get('starts_per_s',0):,.0f}"),
+              ('击败双首领',f"{d.get('boss_finishes',0):,}"),
+              ('存活至倒计时结束',f"{d.get('timer_clears',0):,}"),
+              ('每分钟实际受伤次数',f"{d.get('hits_per_minute',0):.2f}")]
+        for i,(title,val) in enumerate(rows):
+            x,y=120+(i%3)*568,403+(i//3)*188
+            box(x,y,544,166)
+            text(x+36,y+45,title,34,gray)
+            text(x+36,y+113,val,58,gold if i in (1,3) else white,True)
+        a,b=d.get('first_block'),d.get('last_block')
+        if a and b:
+            text(120,828,f"每组 {a['episodes']:,} 局    /    首组通过率 {a['clear_rate']:.2%}    /    最近一组 {b['clear_rate']:.2%}",36,mint)
+        text(120,910,'沿用实战装备，随机首领方位。模拟结果仅反映训练过程。',32,gray)
+        text(120,966,'本轮不训练商店，实战模型保持不变。',32,gray)
+        return im
     title={'prepare':'公牛  ·  准备训练','fit':'公牛  ·  交换奖励参数',
            'test':'公牛  ·  对比模型','check':'公牛  ·  复测模型','sweeps':'网络主播  ·  预警闪避训练',
            'income':'网络主播  ·  静止收益与商店留款',
