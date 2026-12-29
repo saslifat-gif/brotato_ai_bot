@@ -1,0 +1,21 @@
+policy,scale,seed,wave,event,ticks,clear,both_killed,bosses_left,hp_start,hp_end,hp_max,damage,kills,hits,warning,bullet,body,armor,speed,dodge,ranged,guns,level,xp,cash,bag,earned,harvest,spent,actions,income,stopped,payments,turrets
+original,1.0,6039,1,regular,480,1,0,0,10,10,10,0,17,0,0,0,0,0,0,0,0,1,0,0.0,30,0,1,0,23,reroll max_hp leave,0,1,0,0
+original,1.0,6039,2,regular,600,1,0,0,13,14,14,0,46,0,0,0,0,0,0,0,0,1,0,1.0,8,7,21,0,23,free_harvesting reroll sling1 leave,0,5,0,0
+original,1.0,6039,3,regular,720,1,0,0,17,18,18,0,77,0,0,0,0,0,0,0,0,1-1,1,6.0,6,12,36,5,27,crate_armor free_speed reroll sling1 leave,0,4,0,0
+original,1.0,6039,4,regular,840,1,0,0,21,22,22,0,95,0,0,0,0,1,3,0,0,1-1-1,2,22.0,20,17,41,6,42,free_ranged_damage reroll reroll reroll sling1 leave,0,2,0,0
+original,1.0,6039,5,regular,960,1,0,0,25,26,26,0,139,0,0,0,0,1,3,0,2,1-1-1-1,3,33.0,25,23,61,7,62,free_harvesting reroll sling1 reroll reroll reroll leave,0,8,0,0
+original,1.0,6039,6,regular,1080,1,0,0,29,31,31,0,170,0,0,0,0,1,3,0,2,1-1-1-1-1,4,52.0,31,31,100,13,115,crate_ranged_damage free_ranged_damage free_ranged_damage reroll reroll sling2 lifesteal leave,0,9,0,0
+original,1.0,6039,7,regular,1200,1,0,0,34,35,35,0,202,0,0,0,0,1,3,0,8,2-1-1-1-1-1,6,20.0,29,25,85,14,99,crate_speed free_armor ranged_damage reroll ranged_damage leave,0,39,0,0
+original,1.0,6039,8,regular,1320,1,0,0,35,35,35,0,147,0,0,0,0,2,6,0,12,2-1-1-1-1-1,7,19.0,29,36,73,15,109,ranged_damage reroll armor leave,1,59,1,0
+original,1.0,6039,9,regular,1440,1,0,0,35,36,36,0,475,0,0,0,0,3,6,0,14,2-1-1-1-1-1,7,106.0,8,35,146,16,129,free_ranged_damage free_speed max_hp reroll max_hp reroll leave,0,4,0,0
+original,1.0,6039,10,regular,1440,1,0,0,43,39,44,8,396,1,0,0,0,3,9,0,16,2-1-1-1-1-1,9,3.0,41,114,218,17,245,free_ranged_damage sling1 ranged_damage armor reroll reroll max_hp leave,0,27,0,0
+original,1.0,6039,11,regular,1440,1,0,0,47,48,48,12,260,1,0,12,0,4,9,0,20,2-2-1-1-1-1,10,69.0,31,82,187,18,224,crate_range free_max_hp sling1 lifesteal reroll reroll sling2 leave,0,9,0,0
+original,1.0,6039,12,butcher,1440,1,0,0,51,51,51,14,335,1,14,0,0,4,9,0,20,3-2-2-1-1-1,11,78.0,12,33,139,19,162,crate_speed free_hp_regeneration max_hp reroll reroll max_hp leave,0,34,0,0
+original,1.0,6039,13,regular,1440,1,0,0,58,30,58,42,310,3,0,0,0,4,12,0,20,3-2-2-1-1-1,12,11.0,8,56,158,20,130,crate_dodge sling2 reroll reroll leave,0,60,0,0
+original,1.0,6039,14,mom,1440,1,0,1,58,34,59,53,352,3,30,0,23,4,12,3,20,3-3-2-1-1-1,12,189.0,56,62,184,21,237,free_lifesteal reroll sling2 reroll reroll max_hp leave,0,34,0,0
+original,1.0,6039,15,regular,1440,1,0,0,62,63,63,0,478,0,0,0,0,4,12,3,20,3-3-3-1-1-1,13,138.0,24,55,186,23,178,free_armor max_hp reroll sling1 reroll leave,0,73,0,0
+original,1.0,6039,16,regular,1440,1,0,0,66,66,66,0,387,0,0,0,0,5,12,3,20,3-3-3-2-1-1,14,58.0,55,112,229,25,236,ranged_damage reroll reroll reroll max_hp leave,0,8,0,0
+original,1.0,6039,17,regular,1440,1,0,0,69,57,70,18,255,1,0,0,0,5,12,3,22,3-3-3-2-1-1,14,312.0,73,85,117,27,128,free_lifesteal armor reroll reroll leave,2,51,1,0
+original,1.0,6039,18,colossus,1440,1,0,1,70,14,70,88,344,5,49,0,0,6,12,3,22,3-3-3-2-1-1,15,130.0,89,110,189,29,227,armor reroll speed reroll leave,0,10,0,0
+original,1.0,6039,19,regular,1440,1,0,0,70,52,71,71,354,4,16,0,0,7,15,3,22,3-3-3-2-1-1,15,348.0,80,97,195,31,282,crate_dodge free_max_hp hp_regeneration dodge range leave,0,39,0,0
+original,1.0,6039,20,monk+gargoyle,1425,0,0,2,74,0,74,85,232,5,22,16,0,7,15,9,22,3-3-3-2-1-1,16,213.0,24,83,135,33,0,,7,169,2,0

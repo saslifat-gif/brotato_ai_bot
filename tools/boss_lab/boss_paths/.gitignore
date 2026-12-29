@@ -1,0 +1,10 @@
+/sim.c
+/*.so
+/frames/
+/original/
+/combined/
+/old-original/
+/old-combined/
+/*.png
+/fit.json
+!/shop1M.pt
