@@ -961,7 +961,11 @@ def test_bridge_uses_godot3_safe_boolean_type_and_load_guard():
     assert "func _build_raw_state() -> Dictionary:" in bridge
     assert "_collect_projectiles(main, projectiles, MAX_PROJECTILES, projectile_nodes)" in bridge
     assert '"projectiles": projectiles' in bridge
-    assert '"hostile": _is_hostile_projectile(projectile)' in bridge
+    assert "var hostile := _is_hostile_projectile(projectile)" in bridge
+    assert '"hostile": hostile' in bridge
+    assert "if _fresh_training and hostile:" in bridge
+    assert '"observed_damage": observed_damage' in bridge
+    assert '"damage": static_data["damage"]' in bridge
     assert '"source": "hitbox_animation"' in bridge
     assert '"attack_warning"' in bridge
     assert '"semantic_entities_v2"' in bridge

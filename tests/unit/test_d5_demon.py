@@ -6,7 +6,7 @@ import pytest
 
 from brotato_ai.control.trajectory import Orbit, avoid_contact, axe_boss_pass, axe_sweep, firing_lane, route_costs
 from brotato_ai.domain.decisions import HazardRisk
-from brotato_ai.ui.demon_axe import DemonBuild, axe_tier
+from brotato_ai.ui.demon_axe import DemonBuild, NightmareDemonBuild, axe_tier
 from brotato_ai.ui.smg_survival import STATS
 from v4.d5_loadout import (AXE, DEMON, WELL_ROUNDED, check_opening, choices_for,
                            opening_health, starting_choice, valid_inventory)
@@ -57,6 +57,21 @@ def test_prefer_six_axes_and_damage_upgrades():
     assert d.buy_priority(offer("weapon_ghost_axe_3"), 0) == 0
     d.guns = (4,)*6
     assert d.buy_priority(offer("weapon_ghost_axe_4"), 120) == 0
+
+
+def test_nightmare_preserves_early_health_after_filling_slots():
+    d = NightmareDemonBuild(2, (1,) * 5, Counter(), Counter(), 5)
+    assert d.buy_priority(offer(price=2), 0) > 0
+    d.wave, d.guns, d.hp = 6, (1,) * 6, 12
+    assert d.reserve == 20
+    assert d.buy_priority(offer(price=2), 80) == 0
+    assert d.buy_priority(offer("item_broken_mouth", price=3, max_hp=5), 80) > 0
+    assert d.score(offer("upgrade_max_hp_1", max_hp=3)) > d.score(
+        offer("upgrade_attack_speed_1", attack_speed=5))
+    assert d.score(offer("item_handcuffs", max_hp=40)) < -500
+    d.hp = 22
+    assert d.buy_priority(offer(price=2), 80) > 0
+    assert DemonBuild(6, d.guns, Counter(), Counter(), 12).buy_priority(offer(price=2), 80) > 0
 
 
 @pytest.mark.parametrize("wave", [1, 2, 4, 8, 11, 14, 17, 19])
@@ -149,3 +164,17 @@ def test_boss_pass_respects_the_wall():
     s["enemies"][0].update(is_elite=True, position=dict(x=2040, y=520))
     zero = np.zeros(9)
     assert axe_boss_pass(s, 1, zero, zero, zero) == 1
+
+
+def test_fists_can_close_the_gap_on_a_clear_but_short_pass():
+    s = battle()
+    s["combat"].update(character_id="character_brawler", weapon_range=115)
+    boss = s["enemies"][0]
+    boss.update(is_elite=True, radius=45)
+    boss["position"]["x"] = 1130
+    assert firing_lane(s, [boss], (1000, 780), 1)[0] > 0
+    boss["radius"] = 90
+    assert firing_lane(s, [boss], (1000, 780), 1)[0] < 0
+    boss["radius"] = 45
+    s["player"]["health"] = 3
+    assert firing_lane(s, [boss], (1000, 780), 1)[0] < 0

@@ -1,0 +1,14 @@
+[Unit]
+Description=Archive verified Brotato training decision logs
+ConditionPathExists=%h/Projects/brotato_ai_bot/models/live-linux/verified
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/brotato_ai_bot
+ExecStart=/usr/bin/python3 -B -m tools.launch.storage --apply
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=40%
+NoNewPrivileges=yes
+TimeoutStartSec=15min

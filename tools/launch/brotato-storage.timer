@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Brotato journal storage every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=yes
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

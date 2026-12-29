@@ -22,6 +22,9 @@ const MAX_PROJECTILES := 64
 const MAX_PICKUPS := 32
 const MAX_ATTACK_INDICATORS := 32
 const MAX_COMBAT_WEAPONS := 6
+# Baby can earn extra equipment slots. The policy encoder still uses
+# its original six inputs. The movement controller can see all weapons.
+const MAX_ROSTER_WEAPONS := 24
 const MAX_INDICATOR_SCAN_NODES := 500
 const MAX_UI_ACTIONS := 64
 const MAX_BUILD_ITEMS := 128
@@ -89,11 +92,26 @@ var _speed_player_id := 0
 var _measured_move_speed := 0.0
 var _measured_speed_stat := 0.0
 var _latest_action := 0
+var _soldier_taps := OS.get_environment("BROTATO_SOLDIER_TAPS") == "1"
+var _stop_exit := 0
+var _released_at := -1
 var _last_action_ms := 0
 var _last_action_physics_frame := -1
+var _first_movement_ms := -1
+var _first_movement_frame := -1
+var _poll_at_movement := OS.get_environment("BROTATO_POLL_AT_MOVEMENT") == "1"
+var _last_movement_poll := -1
+var _accepted_at_movement := false
+var _read_in_physics := false
 var _last_sequence := -1
 var _session_id := "%d-%d" % [OS.get_unix_time(), OS.get_ticks_msec()]
 var _kills_this_wave := 0
+var _last_roster := {}
+var _observed_arrivals := 0
+var _peak_roster := 0
+var _reported_dead := {}
+var _split_deaths := []
+var _peak_unreported := 0
 var _last_wave_number := -1
 var _reset_kills_on_combat := false
 var _observed_player = null
@@ -101,6 +119,15 @@ var _logged_player_probe := false
 var _entity_static_cache := {}
 var _projectile_static_cache := {}
 var _pickup_static_cache := {}
+var _tree_positions := []
+var _turret_positions := []
+var _item_wave := -1
+var _item_player := -1
+var _tactic_items := {}
+var _aura_pets := {}
+var _hurtbox_player := -1
+var _recent_contacts := []
+var _trees_checked_ms := -1000
 var _latest_human_action := 0
 var _last_human_input_ms := 0
 var _latest_human_input := {}
@@ -110,6 +137,9 @@ var _window_cache := {}
 var _indicator_scan_nodes := 0
 var _indicator_scan_seen := {}
 var _projectile_scan_nodes := 0
+var _projectile_labels := {}
+var _spawned_bullets := {}
+var _additional_shots := 0
 var _logged_semantic_probes := {}
 var _last_indicator_scan_tick := -999999
 var _last_indicator_scan_ms := -999999
@@ -126,6 +156,12 @@ var _property_name_cache := {}
 var _training_paused := false
 # Opt-in for fresh-game evaluations. Leave the trainer's reset logic intact
 # for ordinary practice sessions launched without this environment flag.
+var _fresh_training := OS.get_environment("BROTATO_FRESH_TRAINING") == "1"
+var _meter_mix := OS.get_environment("BROTATO_GAME_MIX") == "1"
+var _next_meter_ms := 0
+var _native_stat_api := false
+var _training_inventory := OS.get_environment("BROTATO_TRAINING_INVENTORY") == "1"
+var _shop_numbers := {}
 var _evaluation_only := OS.get_environment("BROTATO_EVAL_NO_RETRY") == "1"
 var _borderless_evaluation := OS.get_environment("BROTATO_EVAL_BORDERLESS") == "1"
 var _wave_restart_state = null
@@ -142,7 +178,54 @@ var _last_rich_manual_mark_sequence := 0
 var _last_raw_manual_mark_sequence := 0
 
 
+var _marathon_hud = null
+var _combat_events = null
+var _hud_only := OS.get_environment("BROTATO_HUD_ONLY") == "1"
+var _hud_next_ms := 0
+
+
 func _ready() -> void:
+	var trace_path := OS.get_environment("BROTATO_COMBAT_EVENTS")
+	if _fresh_training and not _hud_only and not trace_path.empty():
+		var trace_script = load(get_script().resource_path.get_base_dir().plus_file("combat_events.gd"))
+		if trace_script != null and trace_script.can_instance():
+			var recorder = trace_script.new()
+			if recorder.start(self, trace_path):
+				_combat_events = recorder
+	if (_fresh_training or _hud_only) and OS.get_environment("BROTATO_HUD_FONT") != "":
+		var hud_script = load(get_script().resource_path.get_base_dir().plus_file("marathon_hud.gd"))
+		if hud_script != null and hud_script.can_instance():
+			var hud_layer = CanvasLayer.new()
+			hud_layer.layer = 90
+			add_child(hud_layer)
+			_marathon_hud = hud_script.new()
+			hud_layer.add_child(_marathon_hud)
+	if _hud_only:
+		OS.vsync_enabled = false
+		Engine.target_fps = 60
+		call_deferred("_fit_borderless_window")
+		set_process_input(false)
+		return
+	if _fresh_training:
+		# Some rotating shots live under their attack instead of a known
+		# projectile container. Keep weak handles to visible scene bullets.
+		get_tree().connect("node_added", self, "_notice_enemy_bullet")
+		get_tree().connect("node_added", self, "_notice_aura_pet")
+		# A virtual X display may block GL swap completion without a viewer.
+		OS.vsync_enabled = false
+		Engine.target_fps = 60
+		OS.set_window_title("Brotato AI Training")
+		call_deferred("_fit_borderless_window")
+		# The newer solo game gets effective stats by integer ID and player.
+		# Older builds with the string getter must stay on the fallback.
+		if RunData != null:
+			for method in RunData.get_method_list():
+				if method.name == "get_stat":
+					var args = method.get("args", [])
+					_native_stat_api = (args.size() == 2 and args[0].type == TYPE_INT
+						and args[1].type == TYPE_INT and method.get("return", {}).get("type") == TYPE_REAL)
+					print("[BrotatoRLBridge] per-player stats ", _native_stat_api)
+					break
 	set_pause_mode(PAUSE_MODE_PROCESS)
 	set_process_input(true)
 	if _evaluation_only and _borderless_evaluation:
@@ -194,7 +277,32 @@ func _input(event) -> void:
 	_record_manual_mark()
 
 
+# Preview a human-controlled game without the trainer or recorder sockets.
+func _sync_preview_hud() -> void:
+	var now := OS.get_ticks_msec()
+	if _marathon_hud == null or now < _hud_next_ms:
+		return
+	_hud_next_ms = now + 250
+	var root := get_tree().get_root()
+	var main = root.get_node_or_null("Main")
+	var run = root.get_node_or_null("RunData")
+	if main == null or run == null:
+		_marathon_hud.hide()
+		return
+	var player = _find_player(root, main)
+	if not is_instance_valid(player):
+		_marathon_hud.hide()
+		return
+	var dead := bool(_property(main, "_is_run_lost", false)) or bool(_property(player, "dead", false))
+	var won := bool(_property(main, "_is_run_won", false))
+	var phase := _phase_for_scene("Main", player, main, dead, won, _detect_visible_ui_phase(main))
+	_marathon_hud.sync(self, phase, run, _run_player_data(run, player))
+
+
 func _process(delta: float) -> void:
+	if _hud_only:
+		_sync_preview_hud()
+		return
 	_poll_raw_recorder()
 	_raw_state_elapsed += delta
 	if _raw_state_elapsed >= 1.0 / RAW_RECORD_HZ:
@@ -235,6 +343,7 @@ func _poll_connection() -> void:
 			if _connected:
 				print("[BrotatoRLBridge] trainer disconnected; human control restored")
 			_connected = false
+			_stop_exit = 0
 			_training_paused = false
 			_resume_game()
 
@@ -267,24 +376,78 @@ func _poll_raw_recorder() -> void:
 		print("[BrotatoRLBridge] raw recorder disconnected")
 
 
-func _read_messages() -> void:
+func _read_messages(movement_only := false) -> void:
 	var available := _stream.get_available_bytes()
-	if available <= 0:
+	if available > 0:
+		var result := _stream.get_partial_data(available)
+		if result[0] != OK:
+			_connected = false
+			if not movement_only:
+				_resume_game()
+			return
+		_receive_buffer += result[1].get_string_from_utf8()
+	elif _receive_buffer.empty() or movement_only:
 		return
-	var result := _stream.get_partial_data(available)
-	if result[0] != OK:
-		_connected = false
-		_resume_game()
-		return
-	_receive_buffer += result[1].get_string_from_utf8()
 	while true:
 		var newline := _receive_buffer.find("\n")
 		if newline < 0:
 			break
 		var line := _receive_buffer.substr(0, newline).strip_edges()
+		# Never run menu, reset, pause or error handlers inside physics.
+		# Keep other packets in order for _process, even if no more arrive.
+		if movement_only and not _take_pending_action(line):
+			return
 		_receive_buffer = _receive_buffer.substr(newline + 1)
+		if movement_only:
+			return
 		if not line.empty():
 			_handle_message(line)
+
+
+func _take_pending_action(line: String) -> bool:
+	var parsed := JSON.parse(line)
+	if parsed.error != OK or typeof(parsed.result) != TYPE_DICTIONARY:
+		return false
+	var message: Dictionary = parsed.result
+	if int(message.get("protocol", -1)) != PROTOCOL_VERSION or message.get("type") != "action":
+		return false
+	var action := int(message.get("action", -1))
+	if action < 0 or action > 8 or int(message.get("sequence", -1)) <= _last_sequence:
+		return false
+	_accept_action(message, true)
+	return true
+
+
+func _accept_action(message: Dictionary, in_step: bool) -> void:
+	_latest_action = int(message.get("action", 0))
+	_stop_exit = 0
+	_released_at = -1
+	if _soldier_taps and _latest_action == 0:
+		var next := int(message.get("stop_exit", 0))
+		if next >= 1 and next <= 8:
+			_stop_exit = next
+	_training_paused = false
+	_last_sequence = int(message.get("sequence", -1))
+	_last_action_ms = OS.get_ticks_msec()
+	# Count completed steps on the old input. During a movement read the
+	# current step is still in progress and will consume this new input.
+	_last_action_physics_frame = Engine.get_physics_frames() - int(in_step)
+	_accepted_at_movement = in_step
+	_first_movement_ms = -1
+	_first_movement_frame = -1
+	if not in_step:
+		_resume_game()
+
+
+func _movement_at(frame: int) -> int:
+	# One precomputed, two-step firing pause. A newer packet always wins.
+	# Only movement consumes this plan. Rendering and raw observers cannot
+	# trigger an early release or move the sequence acknowledgement.
+	if _stop_exit > 0 and frame > _last_action_physics_frame + 2:
+		if _released_at < 0:
+			_released_at = frame
+		return _stop_exit
+	return _latest_action
 
 
 func _handle_message(line: String) -> void:
@@ -302,16 +465,10 @@ func _handle_message(line: String) -> void:
 		if action < 0 or action > 8:
 			_send_error("invalid_action")
 			return
-		_latest_action = action
-		_training_paused = false
-		_last_sequence = int(message.get("sequence", -1))
-		_last_action_ms = OS.get_ticks_msec()
-		# Acknowledge only after physics has applied the new movement.
-		# Resetting the publication timer here adds a full interval to latency.
-		_last_action_physics_frame = Engine.get_physics_frames()
-		_resume_game()
+		_accept_action(message, false)
 	elif message_type == "reset":
 		_latest_action = 0
+		_stop_exit = 0
 		_last_action_ms = 0
 		_resume_game()
 		# Scene-specific automatic reset is intentionally deferred until the
@@ -323,6 +480,7 @@ func _handle_message(line: String) -> void:
 			"sequence": int(message.get("sequence", -1))
 		})
 	elif message_type == "ui_action":
+		_stop_exit = 0
 		_last_sequence = int(message.get("sequence", -1))
 		_activate_ui_action(str(message.get("target", "")), _last_sequence)
 	elif message_type == "configure":
@@ -337,6 +495,7 @@ func _handle_message(line: String) -> void:
 			_send_error("training_pause_disabled")
 			return
 		_training_paused = bool(message.get("paused", false))
+		_stop_exit = 0
 		if _training_paused:
 			get_tree().set_pause(true)
 		else:
@@ -358,7 +517,17 @@ func should_control() -> bool:
 
 
 func get_movement() -> Vector2:
-	match _latest_action:
+	if (_fresh_training and _poll_at_movement and _connected and not _training_paused
+			and Engine.is_in_physics_frame() and _last_movement_poll != Engine.get_physics_frames()):
+		_last_movement_poll = Engine.get_physics_frames()
+		_read_messages(true)
+	# A read by the movement behavior precedes the resulting position update.
+	if _fresh_training and _first_movement_ms < 0:
+		_first_movement_ms = OS.get_ticks_msec()
+		_first_movement_frame = Engine.get_physics_frames()
+		_read_in_physics = Engine.is_in_physics_frame()
+	var movement := _movement_at(Engine.get_physics_frames()) if _stop_exit > 0 and Engine.is_in_physics_frame() else _latest_action
+	match movement:
 		1:
 			return Vector2(0, -1)
 		2:
@@ -402,14 +571,59 @@ func record_enemy_death() -> void:
 	_kills_this_wave += 1
 
 
+func _observe_contacts(player) -> Array:
+	# Contact is evidence of an overlap. Dodge, immunity and shields still
+	# belong to the game. Never retain an area or its parent between frames.
+	if not _fresh_training or player == null:
+		_recent_contacts = []
+		return []
+	if player.get_instance_id() != _hurtbox_player:
+		_hurtbox_player = player.get_instance_id()
+		_recent_contacts = []
+		var area = _first_property(player, ["_hurtbox", "hurtbox"], null)
+		if area == null:
+			area = player.get_node_or_null("Hurtbox")
+		if area is Area2D and not area.is_connected("area_entered", self, "_record_contact"):
+			area.connect("area_entered", self, "_record_contact")
+	var now := OS.get_ticks_msec()
+	while not _recent_contacts.empty() and now - _recent_contacts[0]["time"] > 180:
+		_recent_contacts.pop_front()
+	return _recent_contacts.duplicate()
+
+
+func _record_contact(area) -> void:
+	if not is_instance_valid(area) or not (area is Area2D):
+		return
+	var actor = area.get_parent()
+	if not (actor is Node2D):
+		return
+	if _recent_contacts.size() >= 8:
+		_recent_contacts.pop_front()
+	_recent_contacts.append({
+		"time": OS.get_ticks_msec(), "runtime_id": str(actor.get_instance_id()),
+		"id": _semantic_id(actor, null), "position": _vector_json(actor.global_position),
+		"area_position": _vector_json(area.global_position)
+	})
+
+
 func _observe_enemy_death(enemy) -> void:
 	if enemy == null or not enemy.has_signal("died"):
 		return
 	if not enemy.is_connected("died", self, "_on_enemy_died_observed"):
 		enemy.connect("died", self, "_on_enemy_died_observed")
+		if _combat_events != null:
+			_combat_events._spawn(enemy)
 
 
-func _on_enemy_died_observed(_enemy, _death_data) -> void:
+func _on_enemy_died_observed(enemy, _death_data) -> void:
+	if _fresh_training and typeof(enemy) == TYPE_OBJECT and is_instance_valid(enemy):
+		_reported_dead[enemy.get_instance_id()] = true
+		# Keep only the signal, never a reference to a destroyed enemy.
+		# A unit disappearing from the nearest-64 list is not a kill.
+		var kind = _entity_static_data(enemy).get("id", "")
+		if (kind == "spawner" or kind == "junkie") and enemy is Node2D and _split_deaths.size() < 48:
+			var point = enemy.global_position
+			_split_deaths.append([str(enemy.get_instance_id()), kind, int(point.x), int(point.y)])
 	record_enemy_death()
 
 
@@ -434,7 +648,7 @@ func _loss_confirmation(target: String) -> bool:
 
 
 func _activate_ui_action(target: String, sequence: int) -> void:
-	if _evaluation_only and (target == BRIDGE_RESTART_WAVE_ACTION or ("retry" in target.to_lower() and not _loss_confirmation(target))):
+	if (_evaluation_only or _fresh_training) and (target == BRIDGE_RESTART_WAVE_ACTION or ("retry" in target.to_lower() and not _loss_confirmation(target))):
 		_send_ui_result(sequence, target, false, "wave_retry_disabled")
 		return
 	if target == BRIDGE_RESTART_WAVE_ACTION:
@@ -456,6 +670,11 @@ func _activate_ui_action(target: String, sequence: int) -> void:
 	# native toggle first so the normal lock handler sees the new value.
 	if str(node.name) == "LockButton" and node.toggle_mode:
 		node.pressed = not node.pressed
+	if (_fresh_training and target.begins_with("/root/Shop/Content/") and "/WeaponsContainer/" in target
+			and "/Elements/" in target and node.focus_mode != Control.FOCUS_NONE):
+		# Match keyboard selection of the equipped cell before the native
+		# dialog requests focus. No purchase or inventory edits happen here.
+		node.grab_focus()
 	node.emit_signal("pressed")
 	_send_ui_result(sequence, target, true, "")
 	_state_elapsed = _state_interval_sec()
@@ -492,11 +711,112 @@ func _send_ui_result(sequence: int, target: String, ok: bool, error: String) -> 
 	})
 
 
+func _movement_items(run_player_data, wave_number: int, player_id: int) -> Dictionary:
+	# A new shop loadout can change what a full-health fruit is worth.
+	# Read only the few passive effects that change movement, once per wave.
+	if _item_wave == wave_number and _item_player == player_id:
+		return _tactic_items
+	_item_wave = wave_number
+	_item_player = player_id
+	_tactic_items = {}
+	var items = _property(run_player_data, "items", [])
+	if typeof(items) != TYPE_ARRAY:
+		return _tactic_items
+	for item in items:
+		var key := str(_property(item, "my_id", ""))
+		if key in ["item_extra_stomach", "item_spicy_sauce", "item_torture", "item_blood_donation", "item_bloody_hand", "item_blood_bag", "item_doc_moth", "item_catling_gun", "item_lootworm"]:
+			_tactic_items[key] = int(_tactic_items.get(key, 0)) + 1
+		var tags = _property(item, "tags", [])
+		# Beast Master is an inventory entry tagged "pet", too. Only
+		# actual pet items count for the movement threshold.
+		if key.begins_with("item_") and typeof(tags) == TYPE_ARRAY and "pet" in tags:
+			_tactic_items["pets"] = int(_tactic_items.get("pets", 0)) + 1
+	return _tactic_items
+
+
+func _notice_aura_pet(node) -> void:
+	if not (node is Node2D) or node.filename == "" or _aura_pets.size() >= 64:
+		return
+	var file := String(node.filename).get_file().get_basename()
+	if file in ["doc_moth", "catling_gun", "pet_doc_moth", "pet_catling_gun"]:
+		var kind := "doc_moth" if file.ends_with("doc_moth") else "catling_gun"
+		_aura_pets[node.get_instance_id()] = [kind, weakref(node)]
+
+
+func _visible_aura_pets(main) -> Array:
+	var result := []
+	for key in _aura_pets.keys():
+		var kind = _aura_pets[key][0]
+		var pet = _aura_pets[key][1].get_ref()
+		if pet == null or not pet.is_inside_tree() or pet.is_queued_for_deletion():
+			_aura_pets.erase(key)
+			continue
+		if main != null and _tactic_items.has("item_" + kind) and pet.is_visible_in_tree() and main.is_a_parent_of(pet):
+			result.append({"id": kind, "position": _vector_json(pet.global_position)})
+	return result
+
+
+func _visible_trees(main) -> Array:
+	# Trees and turrets share a scan of stationary, visible units. Keep
+	# both out of the enemy and material budgets.
+	if not _fresh_training or main == null:
+		_tree_positions = []
+		_turret_positions = []
+		_trees_checked_ms = -1000
+		return []
+	var now := OS.get_ticks_msec()
+	if now - _trees_checked_ms >= 225:
+		_trees_checked_ms = now
+		_tree_positions = []
+		_turret_positions = []
+		for group_path in ["Entities", "Structures"]:
+			var entities = main.get_node_or_null(group_path)
+			if entities == null:
+				continue
+			for entity in entities.get_children():
+				if not (entity is Node2D) or not entity.is_visible_in_tree():
+					continue
+				var tree := bool(entity.filename.ends_with("/tree.tscn") or entity.name.begins_with("Tree@") or entity.name.begins_with("@Tree@") or entity.name == "Tree")
+				if not tree and not ("turret" in entity.filename or "turret" in String(entity.name).to_lower()):
+					continue
+				if entity.is_queued_for_deletion() or bool(_property(entity, "dead", false)):
+					continue
+				if tree and _tree_positions.size() < 32:
+					_tree_positions.append(_vector_json(entity.global_position))
+				elif not tree and _turret_positions.size() < 32:
+					_turret_positions.append(_vector_json(entity.global_position))
+	return _tree_positions
+
+
 func _publish_state() -> void:
 	var eligible_ms := OS.get_ticks_msec()
 	var started_ms := eligible_ms
 	_tick += 1
 	var state := _build_state()
+	if _combat_events != null:
+		state["combat_event_seq"] = _combat_events.seq
+	state["physics_frame"] = Engine.get_physics_frames()
+	state["physics_hz"] = Engine.iterations_per_second
+	state["time_scale"] = Engine.time_scale
+	if _soldier_taps and _fresh_training and _poll_at_movement and state.get("phase") == "combat":
+		state["stop_steps"] = 2
+		if _stop_exit > 0:
+			state["stop_exit"] = _stop_exit
+			state["released_at"] = _released_at
+	if _fresh_training and _first_movement_ms >= 0 and _last_action_ms > 0:
+		state["action_timing"] = [
+			_latest_action, _last_action_physics_frame, _last_action_ms,
+			_first_movement_frame, _first_movement_ms, _accepted_at_movement, _read_in_physics
+		]
+	if _meter_mix and eligible_ms >= _next_meter_ms:
+		_next_meter_ms = eligible_ms + 5000
+		var levels = {}
+		for i in range(AudioServer.get_bus_count()):
+			levels[AudioServer.get_bus_name(i)] = [
+				AudioServer.is_bus_mute(i), AudioServer.get_bus_volume_db(i),
+				max(AudioServer.get_bus_peak_volume_left_db(i, 0), AudioServer.get_bus_peak_volume_right_db(i, 0))
+			]
+		print("[BrotatoRLBridge] audio meters ", levels)
 	state["bridge_eligible_at_ms"] = eligible_ms
 	state["bridge_dispatch_at_ms"] = OS.get_ticks_msec()
 	_send(state)
@@ -548,10 +868,10 @@ func _detail_roster(roster: Array, bosses: Dictionary, origin: Vector2, limit: i
 	return result
 
 
-func _enemy_roster(spawner, boss_ids: Dictionary) -> Array:
+func _enemy_roster(spawner, boss_ids: Dictionary, present = null) -> Array:
 	var priority := []
 	var ordinary := []
-	var seen := {}
+	var seen: Dictionary = {} if present == null else present
 	for source in ["bosses", "enemies"]:
 		var entries = _property(spawner, source, [])
 		if typeof(entries) != TYPE_ARRAY:
@@ -629,7 +949,10 @@ func _resume_game() -> void:
 
 
 func _exit_tree() -> void:
-	_resume_game()
+	if _combat_events != null:
+		_combat_events.flush_events()
+	if not _hud_only:
+		_resume_game()
 
 
 func _is_horde_wave(run_data, wave_number: int) -> bool:
@@ -641,6 +964,29 @@ func _is_horde_wave(run_data, wave_number: int) -> bool:
 				if entry[0] == wave_number and entry[1] == 1:
 					return true
 	return false
+
+
+func _observe_roster(present: Dictionary, reset: bool) -> void:
+	# One frame of IDs only. A new arrival may reuse an ID which had
+	# left the roster. Units born and removed between ticks are unseen.
+	if reset:
+		_last_roster = {}
+		_observed_arrivals = 0
+		_peak_roster = 0
+		_reported_dead.clear()
+		_split_deaths = []
+		_peak_unreported = 0
+	# Death signals can arrive before removal from the spawner.
+	# Only count IDs that still overlap the current roster.
+	for old_id in _reported_dead.keys():
+		if not present.has(old_id):
+			_reported_dead.erase(old_id)
+	for uid in present:
+		if not _last_roster.has(uid):
+			_observed_arrivals += 1
+	_last_roster = present
+	_peak_roster = max(_peak_roster, present.size())
+	_peak_unreported = max(_peak_unreported, present.size() - _reported_dead.size())
 
 
 func _build_state(include_manual_marks: bool = true) -> Dictionary:
@@ -665,6 +1011,7 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 	var attack_indicators := []
 	var ui_actions := []
 	var spawned_enemies := []
+	var present_ids := {}
 	var roster_boss_ids := {}
 	var zone_service = root.get_node_or_null("ZoneService")
 	var arena_size = _property(zone_service, "current_zone_max_position", Vector2(1920, 1080))
@@ -675,7 +1022,7 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 	stage_started = OS.get_ticks_msec()
 	if main != null:
 		var spawner = main.get_node_or_null("EntitySpawner")
-		spawned_enemies = _enemy_roster(spawner, roster_boss_ids)
+		spawned_enemies = _enemy_roster(spawner, roster_boss_ids, present_ids)
 		if typeof(spawned_enemies) == TYPE_ARRAY:
 			for unit in spawned_enemies:
 				_observe_enemy_death(unit)
@@ -692,12 +1039,18 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 					enemies.append(enemy_info)
 		profile_ms["enemy_export"] = OS.get_ticks_msec() - stage_started
 		stage_started = OS.get_ticks_msec()
-		_collect_projectiles(main, projectiles, MAX_PROJECTILES, projectile_nodes)
+		var origin := _json_vector(player_state.get("position", {}))
+		_collect_projectiles(main, projectiles, MAX_PROJECTILES, projectile_nodes, origin)
 		profile_ms["projectile_export"] = OS.get_ticks_msec() - stage_started
 		stage_started = OS.get_ticks_msec()
-		_append_pickups(main.get_node_or_null("Items"), pickups, "item", MAX_PICKUPS)
-		_append_pickups(main.get_node_or_null("Materials"), pickups, "material", MAX_PICKUPS)
-		_append_pickups(main.get_node_or_null("Consumables"), pickups, "consumable", MAX_PICKUPS)
+		# Leave room for nearby fruit when a crowd has dropped more than
+		# the entire pickup budget in materials. Keep the same payload cap.
+		if _fresh_training:
+			_append_pickups(main.get_node_or_null("Consumables"), pickups, "consumable", 6, origin)
+		_append_pickups(main.get_node_or_null("Items"), pickups, "item", MAX_PICKUPS, origin)
+		_append_pickups(main.get_node_or_null("Materials"), pickups, "material", MAX_PICKUPS, origin)
+		if not _fresh_training:
+			_append_pickups(main.get_node_or_null("Consumables"), pickups, "consumable", MAX_PICKUPS, origin)
 
 	profile_ms["pickup_export"] = OS.get_ticks_msec() - stage_started
 	stage_started = OS.get_ticks_msec()
@@ -719,7 +1072,11 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 	# cached player reference can therefore remain valid while one of those
 	# overlays is waiting for input.  Detect an actionable visible overlay
 	# before using the player reference to call the state combat.
-	var visible_ui_phase := _detect_visible_ui_phase(get_tree().current_scene)
+	var active_wave := bool(_fresh_training and player != null and not dead and not run_won
+		and not get_tree().paused and float(_property(timer, "time_left", 0.0)) > 0.25
+		and not bool(_property(main, "_cleaning_up", false)))
+	var phase_root = _phase_scan_root(get_tree().current_scene, main, active_wave)
+	var visible_ui_phase := _detect_visible_ui_phase(phase_root)
 	var phase := _phase_for_scene(
 		scene_name,
 		player,
@@ -728,19 +1085,32 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		run_won,
 		visible_ui_phase
 	)
+	if _marathon_hud != null:
+		_marathon_hud.sync(self, phase, run_data, run_player_data)
+	if _combat_events != null:
+		_combat_events.sync(main, player, spawned_enemies, wave_number, phase == "combat")
 	var opening_controls := []
 	var inventory_controls := []
+	_shop_numbers = {}
 	# The roster runner may return to the title only after an audited run.
 	# Keep the visible result controls separate from ordinary shop actions.
-	if _evaluation_only and phase in ["menu", "game_over", "victory"]:
+	if (_evaluation_only or _fresh_training) and phase in ["menu", "game_over", "victory"]:
 		_collect_opening_controls(get_tree().current_scene, opening_controls)
 	profile_ms["phase_detection"] = OS.get_ticks_msec() - stage_started
 	stage_started = OS.get_ticks_msec()
 	if phase == "shop" and not _evaluation_only:
-		_capture_wave_restart_state(wave_number)
+		if not _fresh_training:
+			_capture_wave_restart_state(wave_number)
 	if phase != "combat" and phase != "wave_end":
 		build_state = _build_state_for_policy(run_data, run_player_data)
-		if _evaluation_only and scene_name == "Shop" and build_state.get("character_id", "") == "character_ranger":
+		if _fresh_training and _training_inventory and scene_name == "Shop" and build_state.get("character_id", "") == "character_multitasker":
+			for weapon in build_state.get("weapons", []):
+				var held_id = weapon.get("id", "")
+				if not held_id.begins_with("weapon_stick_") and held_id.ends_with("_1"):
+					phase = "shop"
+					_collect_opening_controls(get_tree().current_scene, inventory_controls)
+					break
+		elif (_evaluation_only or _fresh_training) and scene_name == "Shop" and build_state.get("character_id", "") == "character_ranger":
 			# An inventory popup can contain a Recycle button, but this is
 			# still a shop. Do not present it as a crate reward.
 			for weapon in build_state.get("weapons", []):
@@ -748,6 +1118,28 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 					phase = "shop"
 					_collect_opening_controls(get_tree().current_scene, inventory_controls)
 					break
+		elif _fresh_training and scene_name == "Shop" and (build_state.get("weapons", []).size() in [5, 6] or build_state.get("character_id", "") == "character_king"):
+			# Scan the popup on its own so it cannot be hidden by the
+			# number of inventory cells. It can outlive the sixth weapon
+			# briefly when the shop redraws after a combination.
+			var dialog = get_tree().current_scene.get_node_or_null("Content/ItemPopup")
+			if dialog != null:
+				_collect_opening_controls(dialog, inventory_controls)
+				if not inventory_controls.empty():
+					phase = "shop"
+			var seen := {}
+			for gear in build_state["weapons"]:
+				var key = gear.get("id", "")
+				var king_pair = build_state.get("character_id", "") == "character_king" and key == "weapon_pistol_1"
+				if seen.has(key) and not key.ends_with("_4") and (build_state["weapons"].size() == 6 or king_pair):
+					var buttons := []
+					_collect_opening_controls(get_tree().current_scene, buttons)
+					for button in buttons:
+						var path = button["path"]
+						if "/WeaponsContainer/" in path and path.find("/ItemPopup/") < 0:
+							inventory_controls.append(button)
+					break
+				seen[key] = true
 		if phase == "game_over" and _wave_restart_state != null and _wave_restart_number > 1:
 			ui_actions.append({
 				"id": BRIDGE_RESTART_WAVE_ACTION,
@@ -760,6 +1152,13 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		_collect_ui_actions(get_tree().current_scene, ui_actions, phase)
 	elif phase == "combat":
 		combat_state = _combat_summary(player, run_data, run_player_data)
+		if _fresh_training and player != null:
+			combat_state["tactic_items"] = _movement_items(run_player_data, wave_number, player.get_instance_id())
+			if not _aura_pets.empty():
+				combat_state["aura_pets"] = _visible_aura_pets(main)
+		if _marathon_hud != null and _marathon_hud.visible:
+			combat_state["hud_stats"] = _marathon_hud.displayed
+			_seed_wave_speed(combat_state)
 		# Track hostile projectiles at the control-state cadence.  The richer
 		# forecast is refreshed less often, but its motion model stays current.
 		_update_projectile_motion_history(projectile_nodes)
@@ -790,6 +1189,10 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		_last_arena_grid_refresh_ms = -999999
 	profile_ms["combat_and_ui"] = OS.get_ticks_msec() - stage_started
 	stage_started = OS.get_ticks_msec()
+	if phase == "combat" and _fresh_training:
+		_observe_roster(present_ids, wave_number != _last_wave_number or _reset_kills_on_combat)
+	else:
+		_observe_roster({}, true)
 	if wave_number != _last_wave_number:
 		_last_wave_number = wave_number
 		_kills_this_wave = 0
@@ -818,6 +1221,10 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 		projectile_path_payload = projectile_path_state
 	profile_ms["path_risks"] = OS.get_ticks_msec() - stage_started
 	var manual_marks := _manual_mark_payload("rich") if include_manual_marks else []
+	var trees := _visible_trees(main)
+	var contacts := _observe_contacts(player)
+	var split_deaths := _split_deaths
+	_split_deaths = []
 	return {
 		"type": "state",
 		"bridge_profile_ms": profile_ms,
@@ -841,20 +1248,31 @@ func _build_state(include_manual_marks: bool = true) -> Dictionary:
 				["gold", "materials"],
 				_first_property(run_data, ["gold", "materials"], 0)
 			)),
-			"kills": _kills_this_wave
+			"kills": _kills_this_wave,
+			"roster_count": present_ids.size(),
+			"peak_roster": _peak_roster,
+			"pending_removal": _reported_dead.size(),
+			"peak_before_death_signal": _peak_unreported,
+			"observed_arrivals": _observed_arrivals
 		},
 		"enemies": enemies,
 		"arena_grid": arena_grid_payload,
 		"projectiles": projectiles,
+		"additional_shots": _additional_shots if main != null else 0,
 		"projectile_paths": projectile_path_payload,
 		"pickups": pickups,
+		"trees": trees,
+		"turrets": _turret_positions,
+		"contacts": contacts,
+		"split_deaths": split_deaths,
 		"attack_indicators": attack_indicators,
 		"combat": combat_state,
 		"human_action": _latest_human_action,
 		"human_input_age_ms": max(0, OS.get_ticks_msec() - _last_human_input_ms),
 		"human_input": _latest_human_input.duplicate(true),
 		"build": build_state,
-		"ui": {"actions": ui_actions, "opening": opening_controls, "inventory": inventory_controls},
+		"ui": {"actions": ui_actions, "opening": opening_controls, "inventory": inventory_controls,
+			"weapon_values": _shop_numbers},
 		"dead": dead,
 		"victory": run_won,
 		"manual_marks": manual_marks
@@ -1186,6 +1604,41 @@ func _ui_choice_data(node, phase: String, role: String) -> Dictionary:
 	return {}
 
 
+func _read_weapon_numbers(gear, include_next: bool) -> void:
+	# Only numbers for the current loadout, visible offers, and their
+	# immediate upgrades. Do not instantiate weapons or apply any effects.
+	var key := str(_property(gear, "my_id", ""))
+	var stats = _property(gear, "stats", null)
+	if stats == null or key.empty():
+		return
+	if not _shop_numbers.has(key):
+		var row := {"sets": [], "effects": [], "type": _property(gear, "type", -1)}
+		for field in ["damage", "cooldown", "crit_chance", "crit_damage", "max_range", "lifesteal",
+				"nb_projectiles", "scaling_stats", "bounce", "piercing", "additional_cooldown_every_x_shots",
+				"additional_cooldown_multiplier", "attack_speed_mod"]:
+			var number = _property(stats, field, null)
+			if number != null:
+				row[field] = number
+		for effect in _property(gear, "effects", []):
+			row["effects"].append(_effect_policy_data(effect))
+		for group in _property(gear, "sets", []):
+			var set_id := str(_property(group, "my_id", ""))
+			row["sets"].append(set_id)
+			if not _shop_numbers.has(set_id):
+				var levels := []
+				for tier in _property(group, "set_bonuses", []):
+					var effects := {}
+					for fx in tier:
+						effects[str(_property(fx, "key", ""))] = _property(fx, "value", 0)
+					levels.append(effects)
+				_shop_numbers[set_id] = levels
+		_shop_numbers[key] = row
+	if include_next:
+		var promoted = _property(gear, "upgrades_into", null)
+		if promoted != null:
+			_read_weapon_numbers(promoted, false)
+
+
 func _item_policy_data(data, price: int = -1) -> Dictionary:
 	if data == null:
 		return {}
@@ -1196,6 +1649,8 @@ func _item_policy_data(data, price: int = -1) -> Dictionary:
 	var category := "item"
 	if not weapon_id.empty():
 		category = "weapon"
+		if _fresh_training:
+			_read_weapon_numbers(data, true)
 	elif not upgrade_id.empty():
 		category = "upgrade"
 	var effects := []
@@ -1244,6 +1699,9 @@ func _effect_policy_data(effect) -> Dictionary:
 		"to_stat",
 		"to_value",
 		"stat_name",
+		"stat",
+		"stat_nb",
+		"weapon_stacked_id",
 		"weapon_id"
 	]:
 		var value = _property(effect, property_name, null)
@@ -1257,7 +1715,7 @@ func _can_afford_offer(price: int) -> bool:
 	if _observed_player != null and is_instance_valid(_observed_player):
 		observed_player = _observed_player
 	var run_player_data = _run_player_data(RunData, observed_player)
-	if _evaluation_only and _run_stat(RunData, run_player_data, "hp_shop") > 0:
+	if (_evaluation_only or _fresh_training) and _run_stat(RunData, run_player_data, "hp_shop") > 0:
 		# The game already quotes these prices in HP. Keep at least one.
 		return price < _run_stat(RunData, run_player_data, "stat_max_hp")
 	return price <= int(_first_property(
@@ -1267,10 +1725,21 @@ func _can_afford_offer(price: int) -> bool:
 	))
 
 
+func _shown_stat(run_data, run_player_data, key: String) -> float:
+	# Single-player fresh runs always use player zero. Read the game's own
+	# modifiers for the shop and HUD without changing any player effects.
+	if _native_stat_api and run_data != null and run_player_data != null:
+		if _property(run_player_data, "current_character", null) != null:
+			var value = run_data.call("get_stat", key.hash(), 0)
+			if typeof(value) == TYPE_INT or typeof(value) == TYPE_REAL:
+				return float(value)
+	return _run_stat(run_data, run_player_data, key)
+
+
 func _run_stat(run_data, run_player_data, key: String) -> float:
 	# Current releases use integer keys per player. Calling get_stat with
 	# strings can return the last weapon's range for every single stat.
-	if _evaluation_only:
+	if _evaluation_only or _fresh_training or _hud_only:
 		var effects = _property(run_player_data, "effects", {})
 		if typeof(effects) == TYPE_DICTIONARY:
 			var key_id := key.hash()
@@ -1307,13 +1776,16 @@ func _build_state_for_policy(run_data, run_player_data) -> Dictionary:
 	var stats := {}
 	if run_data != null and run_data.has_method("get_stat"):
 		for stat_key in BUILD_STAT_KEYS:
-			stats[stat_key] = _run_stat(run_data, run_player_data, stat_key)
+			stats[stat_key] = _shown_stat(run_data, run_player_data, stat_key)
 	var character = _property(run_player_data, "current_character", _property(run_data, "current_character", null))
 	return {
 		"character_id": str(_property(character, "my_id", "")),
 		"weapons": weapons,
 		"items": items,
-		"stats": stats
+		"stats": stats,
+		"hp_cap": _run_stat(run_data, run_player_data, "hp_cap") if _fresh_training else 0,
+		"weapon_slots": _run_stat(run_data, run_player_data, "weapon_slot") if _fresh_training else 0,
+		"native_stats": _native_stat_api and character != null
 	}
 
 
@@ -1349,7 +1821,7 @@ func _combat_summary(player, run_data, run_player_data) -> Dictionary:
 				ranged_count += 1
 			else:
 				melee_count += 1
-			if weapon_states.size() < MAX_COMBAT_WEAPONS:
+			if weapon_states.size() < (MAX_ROSTER_WEAPONS if _fresh_training else MAX_COMBAT_WEAPONS):
 				weapon_states.append(_combat_weapon_state(weapon, weapon_stats))
 	var armor := 0.0
 	var attack_speed := 0.0
@@ -1373,6 +1845,21 @@ func _combat_summary(player, run_data, run_player_data) -> Dictionary:
 		"dodge": float(_first_property(current_stats, ["dodge"], 0.0)),
 		"weapons": weapon_states
 	}
+
+
+func _seed_wave_speed(combat: Dictionary) -> void:
+	# The first aligned observation can take three commands. Seed both
+	# trajectory consumers before any path is projected. Do not feed this
+	# prior to the velocity smoother or retain it on a new player.
+	if not _fresh_training or not _native_stat_api or combat.get("move_speed_source") != "stat_fallback":
+		return
+	var percent = combat.get("hud_stats", {}).get("speed", null)
+	if typeof(percent) != TYPE_INT or percent < -66 or percent > 200:
+		return
+	# Native movement truncates fractional speed. The old string getter
+	# sometimes returned the weapon range (e.g. 400) for every stat.
+	combat["move_speed"] = floor(450.0 + 4.5 * percent)
+	combat["move_speed_source"] = "wave_speed_prior"
 
 
 func _player_move_speed(player, speed_stat: float) -> float:
@@ -1457,11 +1944,25 @@ func _combat_weapon_state(weapon, weapon_stats) -> Dictionary:
 		["is_reloading", "reloading", "_is_reloading"],
 		false
 	))
+	var weapon_key := _semantic_id(weapon, weapon_data)
+	var crit_piercing := 0
+	if _fresh_training and "crossbow" in weapon_key:
+		crit_piercing = _crit_piercing(weapon_data)
 	return {
-		"id": _semantic_id(weapon, weapon_data),
+		"id": weapon_key,
 		"attack_type": token,
+		"damage": float(_property(weapon_stats, "damage", 0.0)),
+		"crit_chance": float(_property(weapon_stats, "crit_chance", 0.0)),
+		"crit_damage": float(_property(weapon_stats, "crit_damage", 1.0)),
+		"projectiles": int(_property(weapon_stats, "nb_projectiles", 1)),
+		"piercing": int(_property(weapon_stats, "piercing", 0)),
+		"crit_piercing": crit_piercing,
+		"cooldown_frames": float(_property(weapon_stats, "cooldown", 0.0)),
 		"range": float(_first_property(weapon_stats, ["max_range", "range"], 170.0)),
 		"cooldown_remaining": max(0.0, cooldown_remaining),
+		# A Godot Timer uses seconds. Native _current_cooldown uses
+		# nominal physics frames (e.g. 50 for Hunter's first crossbow).
+		"cooldown_seconds": max(0.0, cooldown_remaining) / (1.0 if cooldown_timer != null else 60.0),
 		"cooldown_duration": max(0.0, cooldown_duration),
 		"reload_remaining": max(0.0, reload_remaining),
 		"ammo": ammo,
@@ -1477,6 +1978,16 @@ func _combat_weapon_state(weapon, weapon_stats) -> Dictionary:
 	}
 
 
+func _crit_piercing(weapon_data) -> int:
+	# Without the item resource, assume only the first tier's single pass.
+	var bonuses = _property(weapon_data, "effects", [])
+	if typeof(bonuses) == TYPE_ARRAY:
+		for bonus in bonuses:
+			if _property(bonus, "key", "") == "pierce_on_crit":
+				return int(_property(bonus, "value", 1))
+	return 1
+
+
 func _find_named_timer(node, terms: Array):
 	if node == null:
 		return null
@@ -1487,6 +1998,17 @@ func _find_named_timer(node, terms: Array):
 				if token.find(str(term)) >= 0:
 					return child
 	return null
+
+
+func _phase_scan_root(scene, main, active_wave: bool):
+	# Only the menu search can use this shortcut. Keep enemy, projectile
+	# and telegraph searches on the whole playfield. During live combat the
+	# controls are under Main/UI. Check the full scene across transitions.
+	if active_wave and main != null and scene == main:
+		var ui = main.get_node_or_null("UI")
+		if ui != null:
+			return ui
+	return scene
 
 
 func _detect_visible_ui_phase(node) -> String:
@@ -1772,7 +2294,33 @@ func _infer_attack_method(token: String) -> String:
 	return "unknown"
 
 
-func _collect_projectiles(main, output: Array, maximum: int, all_nodes: Array) -> void:
+func _nearest_details(nodes: Array, origin, limit: int, shots := false) -> Array:
+	# Creation order can hide new bullets behind distant projectiles and
+	# leave nearby materials unseen. Keep the full list for the path grid.
+	if limit <= 0:
+		return []
+	if nodes.size() <= limit:
+		return nodes
+	if typeof(origin) != TYPE_VECTOR2:
+		var prefix := nodes.duplicate()
+		prefix.resize(limit)
+		return prefix
+	var order := []
+	for i in range(nodes.size()):
+		var node = nodes[i]
+		var pos = node.global_position if node is Node2D else _property(node, "position", null)
+		var distance = origin.distance_squared_to(pos) if typeof(pos) == TYPE_VECTOR2 else INF
+		if shots and not _is_hostile_projectile(node):
+			distance = INF
+		order.append(Vector2(distance, i))
+	order.sort()
+	var result := []
+	for i in range(limit):
+		result.append(nodes[int(order[i].y)])
+	return result
+
+
+func _collect_projectiles(main, output: Array, maximum: int, all_nodes: Array, origin = null) -> void:
 	_timed_warnings = []
 	var seen := {}
 	for path in [
@@ -1783,35 +2331,89 @@ func _collect_projectiles(main, output: Array, maximum: int, all_nodes: Array) -
 		"EntitySpawner/Projectiles",
 		"EntitySpawner/EnemyProjectiles"
 	]:
-		_append_projectiles(main.get_node_or_null(path), output, maximum, seen, all_nodes)
+		_append_projectiles(main.get_node_or_null(path), seen, all_nodes)
 	for group_name in ["projectiles", "enemy_projectiles", "bullets", "shots"]:
 		for projectile in get_tree().get_nodes_in_group(group_name):
-			_append_projectile(projectile, output, maximum, seen, all_nodes)
+			_append_projectile(projectile, seen, all_nodes)
 	# Some boss attacks are spawned beneath a generic entity container and are
 	# neither in a projectile group nor under one of the conventional paths.
 	# Discover those nodes by stable script/resource tokens as a bounded fallback.
-	if output.empty():
+	if all_nodes.empty():
 		_projectile_scan_nodes = 0
-		_collect_projectiles_recursive(main, output, maximum, seen, all_nodes, 0)
+		_collect_projectiles_recursive(main, maximum, seen, all_nodes, 0)
+	_additional_shots = 0
+	if _fresh_training:
+		_additional_shots = _merge_enemy_bullets(main, seen, all_nodes)
+	for projectile in _nearest_details(all_nodes, origin, maximum, true):
+		_write_projectile(projectile, output)
+
+
+func _notice_enemy_bullet(node) -> void:
+	if not (node is Node2D) or node.filename != "res://projectiles/bullet_enemy/enemy_projectile.tscn":
+		return
+	if _spawned_bullets.size() < 512:
+		_spawned_bullets[node.get_instance_id()] = weakref(node)
+
+
+func _merge_enemy_bullets(main, seen: Dictionary, all_nodes: Array) -> int:
+	# The fallback scan runs only on an empty list. Its bullets can drop
+	# out for the rest of an attack as soon as a regular shot is spawned.
+	# Merge by exact instance ID before ranking nearest threats.
+	var before := all_nodes.size()
+	for key in _spawned_bullets.keys():
+		if seen.has(key):
+			continue
+		var bullet = _spawned_bullets[key].get_ref()
+		if bullet == null or not bullet.is_inside_tree() or bullet.is_queued_for_deletion():
+			_spawned_bullets.erase(key)
+			continue
+		if bullet.is_visible_in_tree() and main.is_a_parent_of(bullet):
+			_append_projectile(bullet, seen, all_nodes)
+	return all_nodes.size() - before
 
 
 func _collect_projectiles_recursive(
 	node,
-	output: Array,
 	maximum: int,
 	seen: Dictionary,
 	all_nodes: Array,
 	depth: int
 ) -> void:
-	if node == null or output.size() >= maximum or depth > 12 or _projectile_scan_nodes >= 800:
+	if node == null or all_nodes.size() >= maximum or depth > 12 or _projectile_scan_nodes >= 800:
 		return
 	_projectile_scan_nodes += 1
-	if _looks_like_projectile(_script_token(node)):
-		_append_projectile(node, output, maximum, seen, all_nodes)
-	if output.size() >= maximum:
+	if _fallback_projectile(node):
+		_append_projectile(node, seen, all_nodes)
+	if all_nodes.size() >= maximum:
 		return
 	for child in node.get_children():
-		_collect_projectiles_recursive(child, output, maximum, seen, all_nodes, depth + 1)
+		if all_nodes.size() >= maximum or _projectile_scan_nodes >= 800:
+			break
+		_collect_projectiles_recursive(child, maximum, seen, all_nodes, depth + 1)
+
+
+func _fallback_projectile(node) -> bool:
+	# Keep visiting every node up to the same bound. Reuse only the string
+	# classification, never the roster, position, motion, or visibility.
+	var props := _property_names(node)
+	if (not _fresh_training or props.has("my_id") or props.has("id")
+			or props.has("resource_path") or not props.has("name")):
+		return _looks_like_projectile(_script_token(node))
+	var key := int(node.get_instance_id())
+	var label = node.name
+	var scene = node.get("filename") if props.has("filename") else null
+	if scene == null and props.has("scene_file_path"):
+		scene = node.get("scene_file_path")
+	var script = node.get_script()
+	var source = script.resource_path if script != null else ""
+	var cached = _projectile_labels.get(key)
+	if cached != null and cached[0] == label and cached[1] == scene and cached[2] == source:
+		return cached[3]
+	var found := _looks_like_projectile(_script_token(node))
+	if _projectile_labels.size() >= 2048:
+		_projectile_labels.clear()
+	_projectile_labels[key] = [label, scene, source, found]
+	return found
 
 
 func _looks_like_projectile(token: String) -> bool:
@@ -1832,21 +2434,17 @@ func _looks_like_projectile(token: String) -> bool:
 
 func _append_projectiles(
 	container,
-	output: Array,
-	maximum: int,
 	seen: Dictionary,
 	all_nodes: Array
 ) -> void:
 	if container == null:
 		return
 	for child in container.get_children():
-		_append_projectile(child, output, maximum, seen, all_nodes)
+		_append_projectile(child, seen, all_nodes)
 
 
 func _append_projectile(
 	projectile,
-	output: Array,
-	maximum: int,
 	seen: Dictionary,
 	all_nodes: Array
 ) -> void:
@@ -1859,8 +2457,9 @@ func _append_projectile(
 	if _timed_window(projectile):
 		return
 	all_nodes.append(projectile)
-	if output.size() >= maximum:
-		return
+
+
+func _write_projectile(projectile, output: Array) -> void:
 	var static_data := _projectile_static_data(projectile)
 	var shape_data := _collision_shape_data(projectile)
 	var velocity = _first_property(
@@ -1878,12 +2477,21 @@ func _append_projectile(
 		["source", "owner_unit", "shooter", "attacker"],
 		null
 	)
+	# Pooled projectile nodes can be reused. Leave the controller input
+	# alone and collect a separate uncached reading for contact reviews.
+	var hostile := _is_hostile_projectile(projectile)
+	var observed_damage = null
+	if _fresh_training and hostile:
+		var observed = _first_property(projectile, ["current_damage", "damage"], null)
+		if typeof(observed) in [TYPE_INT, TYPE_REAL] and observed > 0:
+			observed_damage = observed
 	output.append({
 		"id": static_data["id"],
 		"runtime_id": str(projectile.get_instance_id()),
 		"owner_id": _semantic_id(source, null) if source != null else "",
 		"owner_runtime_id": str(source.get_instance_id()) if typeof(source) == TYPE_OBJECT and is_instance_valid(source) else "",
-		"hostile": _is_hostile_projectile(projectile),
+		"hostile": hostile,
+		"observed_damage": observed_damage,
 		"position": _vector_json(_first_property(
 			projectile, ["global_position", "position"], Vector2.ZERO
 		)),
@@ -2353,12 +2961,10 @@ func _is_hostile_projectile(projectile) -> bool:
 	return true
 
 
-func _append_pickups(container, output: Array, kind: String, maximum: int) -> void:
+func _append_pickups(container, output: Array, kind: String, maximum: int, origin: Vector2) -> void:
 	if container == null:
 		return
-	for child in container.get_children():
-		if output.size() >= maximum:
-			break
+	for child in _nearest_details(container.get_children(), origin, maximum - output.size()):
 		var static_data := _pickup_static_data(child, kind)
 		output.append({
 			"id": static_data["id"],

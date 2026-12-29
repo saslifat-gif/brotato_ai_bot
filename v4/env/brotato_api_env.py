@@ -222,6 +222,8 @@ class BrotatoApiEnv(gym.Env):
         self.server.start()
         self.vectorizer = vectorizer or ApiStateVectorizer()
         self.state_hz = float(state_hz) if state_hz is not None else None
+        self.use_processing_delay = False
+        self.state_received_ns = None
         self._configured_session = ""
         self.reward_engine = ApiRewardEngine(late_wave_focus=cfg.late_wave_focus)
         self.action_space = spaces.Discrete(len(MoveAction))
@@ -408,6 +410,7 @@ class BrotatoApiEnv(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
+        self.state_received_ns = None
         self.sequence += 1
         if self.last_state is not None:
             try:
@@ -513,13 +516,24 @@ class BrotatoApiEnv(gym.Env):
         )
         self.profiler.end("human_policy", started)
         started = self.profiler.begin("decision_pipeline")
+        route_start_ns = time.perf_counter_ns()
+        # Elapsed time on this process's own clock. Never subtract a
+        # game timestamp or use the current action's future response.
+        received = self.state_received_ns
+        pre_route_us = (route_start_ns-received)//1000 if received is not None else None
+        # Only the routing layer receives this process duration. Keep the
+        # bridge state and the policy/reward inputs unchanged.
+        route_state = previous_state
+        if self.use_processing_delay and self.state_hz == 24 and pre_route_us is not None:
+            route_state = dict(previous_state, _pre_route_us=pre_route_us)
         decision_trace = self.decision_pipeline.apply(
-            previous_state,
+            route_state,
             requested,
             previous_action=previous_action,
             state_interval_ms=self._last_state_interval_ms,
             control_interval_ms=control_interval_ms,
         )
+        decision_us = (time.perf_counter_ns() - route_start_ns) // 1000
         self.profiler.end("decision_pipeline", started)
         if human_fields:
             decision_trace = dataclasses.replace(decision_trace, **human_fields)
@@ -579,6 +593,8 @@ class BrotatoApiEnv(gym.Env):
         self.sequence += 1
         started = self.profiler.begin("action_send")
         self.action_writer.write(decision_trace, self.sequence)
+        sent_sequence = self.sequence
+        send_us = (time.perf_counter_ns() - route_start_ns) // 1000
         self.profiler.end("action_send", started)
         self.server.mark_action_sent()
         previous_tick = int(self.last_state.get("tick", -1)) if self.last_state else None
@@ -588,6 +604,7 @@ class BrotatoApiEnv(gym.Env):
             after_tick=previous_tick,
             minimum_sequence=self.sequence,
         )
+        self.state_received_ns = time.perf_counter_ns()
         self.profiler.end("state_wait", started)
         self.server.mark_state_processing_start()
         started = self.profiler.begin("state_cache_merge")
@@ -735,7 +752,15 @@ class BrotatoApiEnv(gym.Env):
             "ui_confirmed": ui_confirmed,
             "requested_action": requested,
             "applied_action": normalized,
+            "sent_sequence": sent_sequence,
+            "input_delay_s": decision_trace.input_delay_s,
+            "pre_route_us": pre_route_us,
+            "decision_us": decision_us,
+            "decision_to_wire_us": send_us,
             "safety_overridden": decision.overridden,
+            "policy_eligible": decision_trace.policy_eligible,
+            "policy_released": decision_trace.policy_released,
+            "policy_fraction": decision_trace.policy_fraction,
             "human_proposed_action": decision_trace.human_proposed_action,
             "human_confidence": decision_trace.human_confidence,
             "human_change_probability": decision_trace.human_change_probability,
@@ -809,6 +834,8 @@ class BrotatoApiEnv(gym.Env):
             "movement_low_motion_penalty": low_motion_penalty,
             "reward_total": float(reward),
             "reward_components": reward_components,
+            # Already measured on this input. For reward accounting only.
+            "reward_alternatives": tuple(decision_trace.all_risks.values()),
         }
         info.update(
             {

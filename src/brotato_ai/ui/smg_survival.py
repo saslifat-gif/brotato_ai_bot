@@ -29,6 +29,17 @@ def stat_changes(choice):
     return result
 
 
+def crown_gain(wave, harvesting):
+    """Projected extra income before the last shop with no further upgrades."""
+    base = boosted = max(0, int(harvesting))
+    gain = 0
+    for _ in range(wave + 1, 20):
+        gain += boosted - base
+        base += (base * 5 + 99) // 100
+        boosted += (boosted * 13 + 99) // 100
+    return gain
+
+
 def reroll_fee(wave, paid, free=0, reduction=0):
     if free > 0:
         return 0
@@ -59,7 +70,7 @@ class Build:
     hp: float
     weapon_tier = staticmethod(smg_tier)
 
-    def score(self, choice):
+    def score(self, choice, *, one_hit=False, cannot_heal=False):
         name = choice.get("id", "")
         w = self.wave
         if name.startswith("weapon_"):
@@ -79,10 +90,10 @@ class Build:
         a = self.stats
         # A late HP cap can be worth accepting for +8 on every SMG.
         # Preserve growth and armor until the build can absorb boss hits.
-        if item == "handcuffs" and (w < 16 or self.hp < 58 or a["armor"] < 7
-                                    or a["lifesteal"] < 5):
+        if not one_hit and item == "handcuffs" and (
+                w < 16 or self.hp < 58 or a["armor"] < 7 or a["lifesteal"] < 5):
             return -1000
-        if item == "glass_cannon" and (w < 11 or a["armor"] + d["armor"] < 6):
+        if not one_hit and item == "glass_cannon" and (w < 11 or a["armor"] + d["armor"] < 6):
             return -1000
         if ((d["max_hp"] < 0 and self.hp + d["max_hp"] < 10)
                 or (d["speed"] < 0 and a["speed"] + d["speed"] < 2)):
@@ -137,7 +148,7 @@ class Build:
             "vigilante_ring": 2.4 * max(0, 19-w),
             "bean_teacher": 38 * future, "diploma": 38 * future,
             "glass_cannon": 7, "adrenaline": min(16., .5 * a["dodge"]),
-            "power_generator": a["speed"], "wisdom": 22, "ice_cube": 10,
+            "power_generator": a["speed"], "wisdom": 22,
             "tentacle": 11 if a["crit_chance"] >= 8 else 6,
             "cute_monkey": 11 if a["lifesteal"] >= 6 else 18, "lemonade": 3, "weird_food": 5,
             "padding": 3, "stone_skin": max(0, a["armor"] * 1.5),
@@ -149,11 +160,28 @@ class Build:
             "tree": 10 * future if w > 2 else 4, "black_belt": 14 * future,
             "metal_detector": 17 * future, "recycling_machine": 6 * future,
             "crown": 26 * future if w <= 8 else 0,
+            "lootworm": (32 if not self.items.get("item_lootworm") else 13) * min(1, max(0, 19-w)/6),
+            "mosquitor": 32 if not self.items.get("item_mosquitor") else 15,
             "gentle_alien": -4 if w <= 6 else -11, "lumberjack_shirt": 2 * future,
             "blood_leech": 2, "boxing_glove": 2, "small_magazine": 6,
             "triangle_of_power": -3, "alloy": 4, "tyler": 5, "garden": 5,
             "retromations_hoodie": min(45, 1.6 * a["dodge"]),
         }.get(item, 0)
+        if item == "ice_cube":
+            # It amplifies subsequent damage for three seconds after the
+            # first elemental hit. Owning elemental *stats* cannot proc it.
+            if self.items.get("item_ice_cube"):
+                return -1000
+            if any(self.items.get(k) for k in ("item_sausage", "item_blazemander", "item_scared_sausage")):
+                bonus = 7.
+        if (one_hit or cannot_heal) and item in {
+                "adrenaline", "tentacle", "cute_monkey", "lemonade", "weird_food", "garden"}:
+            # Keep the item's other stat changes even when its healing is useless.
+            bonus = 0.
+        if item == "crown":
+            # A fixed cutoff after wave 8 missed a profitable offer with
+            # 25 harvesting. Discount uncertain returns for the late shops.
+            bonus = max(bonus, min(44., .16*crown_gain(w, a["harvesting"])))
         return power + defense * (.53 if w <= 4 else .81 if w <= 7 else 1.12) + mobility + economy + crowd + bonus
 
     def buy_priority(self, choice, cash):

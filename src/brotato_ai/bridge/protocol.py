@@ -45,12 +45,17 @@ def decode_message(line: bytes | str) -> dict[str, Any]:
     return message
 
 
-def action_message(action: int, sequence: int) -> dict[str, Any]:
+def action_message(action: int, sequence: int, *, stop_exit: int = 0) -> dict[str, Any]:
     try:
         normalized = MoveAction(int(action))
     except (TypeError, ValueError) as exc:
         raise BridgeProtocolError(f"invalid movement action: {action!r}") from exc
-    return {"type": "action", "sequence": int(sequence), "action": int(normalized)}
+    result = {"type": "action", "sequence": int(sequence), "action": int(normalized)}
+    if stop_exit:
+        if normalized != MoveAction.IDLE or not isinstance(stop_exit, int) or not 1 <= stop_exit <= 8:
+            raise BridgeProtocolError("a timed exit requires an idle input and direction 1..8")
+        result["stop_exit"] = int(stop_exit)
+    return result
 
 
 def reset_message(sequence: int) -> dict[str, Any]:

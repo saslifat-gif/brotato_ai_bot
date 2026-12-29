@@ -26,6 +26,31 @@ def test_pipeline_moves_toward_money_and_logs_reason():
     assert current == before
 
 
+def test_charge_preserves_unthreatened_materials_only_with_healthy_escape(monkeypatch):
+    shield = UnifiedHazardScorer()
+    arbiter = FinalActionArbiter(safety_shield=shield, trajectory_guard=True,
+                                crowd_recovery_guard=CrowdRecoveryGuard(shield=shield))
+    current = state()
+    current.update(wave={"number": 5}, combat={"move_speed": 300})
+    monkeypatch.setattr(arbiter.enemy_forecast, "apply", lambda _, risks: risks)
+    arbiter.enemy_forecast.active = [("charger", "A", 120)]
+    arbiter.enemy_forecast.blocked = {1, 2, 5, 6, 7, 8}
+    trace = arbiter.apply(current, 3)
+    assert not trace.pickup_suppressed and trace.decision.applied_action == 4
+    arbiter.enemy_forecast.blocked = {4, 6, 8}
+    trace = arbiter.apply(current, 3)
+    assert not trace.pickup_suppressed and trace.decision.applied_action == 3
+    arbiter.enemy_forecast.blocked = set(range(5, 9))
+    current["player"]["health"] = 55
+    assert arbiter.apply(current, 3).pickup_suppressed
+    current["player"]["health"] = 100
+    current["wave"]["number"] = 20
+    assert arbiter.apply(current, 3).pickup_suppressed
+    current["wave"]["number"] = 5
+    arbiter.enemy_forecast.blocked = set(range(2, 9))
+    assert arbiter.apply(current, 3).pickup_suppressed
+
+
 def test_dangerous_money_does_not_override_safe_direction():
     risks = {a: HazardRisk(projectile=1.) for a in range(9)}
     risks[3] = HazardRisk()
@@ -75,6 +100,18 @@ def test_persistent_target_does_not_cancel_opposing_coins():
     assert tracker.apply(payload, risks, 0) == 3
     tracker.reset()
     assert tracker.target is None
+
+
+def test_safe_cluster_beats_one_closer_coin_but_never_a_blocked_lane():
+    payload = state()
+    payload["pickups"] += [
+        dict(category="material", position=dict(x=x, y=500)) for x in (320, 300, 280)]
+    risks = {a: HazardRisk() for a in range(9)}
+    tracker = MaterialTargetTracker()
+    assert tracker.apply(payload, risks, 0) == 3
+    for a in (3, 5, 7):
+        risks[a] = HazardRisk(enemy_path=.25)
+    assert tracker.apply(payload, risks, 0) == 4
 
 
 def test_blocked_target_is_abandoned_for_safe_coin():

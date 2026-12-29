@@ -8,6 +8,8 @@ var _bridge = null
 
 
 func _init() -> void:
+	if OS.get_environment("BROTATO_HUD_ONLY") == "1":
+		return
 	var mod_dir_path := ModLoaderMod.get_unpacked_dir().plus_file(MOD_DIR_NAME)
 	var movement_extension := mod_dir_path.plus_file(
 		"extensions/entities/units/movement_behaviors/player_movement_behavior.gd"
@@ -44,4 +46,7 @@ func _attach_bridge(root, bridge) -> void:
 		return
 	if bridge.get_parent() == null:
 		root.add_child(bridge)
-	ModLoaderLog.info("Bridge ready on 127.0.0.1:4242", MOD_LOG)
+	if OS.get_environment("BROTATO_HUD_ONLY") == "1":
+		ModLoaderLog.info("Preview HUD ready", MOD_LOG)
+	else:
+		ModLoaderLog.info("Bridge ready on 127.0.0.1:4242", MOD_LOG)

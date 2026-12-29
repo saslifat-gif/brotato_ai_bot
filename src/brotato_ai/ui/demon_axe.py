@@ -75,6 +75,7 @@ class DemonBuild(Build):
             "coupon": 27*future, "piggy_bank": 10*future, "dangerous_bunny": 20*future,
             "scar": 19*future, "bag": 20*future, "tree": 10*future, "black_belt": 17*future,
             "metal_detector": 20*future, "crown": 27*future if w <= 8 else 0,
+            "lootworm": 30 * min(1., max(0, 19-w)/6), "mosquitor": 28,
             "hunting_trophy": min(40, 1.55*a["crit_chance"])*future, "lumberjack_shirt": 4*future,
             "wisdom": 16, "ice_cube": 9, "gentle_alien": 6 if w < 12 else -8,
         }.get(item, 0)
@@ -116,3 +117,28 @@ class DemonBuild(Build):
             return cash >= fee + 26 and paid < 2
         keep = min(170, 8*self.wave)
         return cash >= fee + keep and paid < 5
+
+
+class NightmareDemonBuild(DemonBuild):
+    """Give the six axes time to scale without spending the next hit's HP."""
+
+    @property
+    def reserve(self):
+        # The first Nightmare loss came from a single charger hit at
+        # 12/12 HP in wave seven. Keep 20 HP after shop six, then let
+        # the standard late-game floor catch up.
+        floor = super().reserve
+        if self.wave <= 3 and len(self.guns) < 6:
+            return floor
+        return max(floor, 4 * (self.wave - 1))
+
+    def score(self, choice):
+        value = super().score(choice)
+        if value < -500 or choice.get("id", "").startswith("weapon_"):
+            return value
+        changes = stat_changes(choice)
+        if self.hp < self.reserve + 7:
+            value += 2 * changes["max_hp"]
+        if self.stats["armor"] < 3 and self.wave <= 9:
+            value += 2 * changes["armor"]
+        return value

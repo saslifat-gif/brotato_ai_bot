@@ -129,6 +129,23 @@ def pistol_action(state, opened):
     if (state["phase"] != "shop" or state["build"].get("character_id") != RANGER
             or not valid_inventory(RANGER, guns) or PISTOL not in guns):
         return None
+    return inventory_trade(state, PISTOL, opened, "pistol")
+
+
+def spare_action(state, opened):
+    """Recycle a single low-tier spare while keeping the Multitasker's sticks."""
+    character = "character_multitasker"
+    guns = [g["id"] for g in state["build"].get("weapons", ())]
+    if (state["phase"] != "shop" or state["build"].get("character_id") != character
+            or not valid_inventory(character, guns) or sum(family(g) == "stick" for g in guns) < 3):
+        return None
+    spare = [g for g in guns if family(g) != "stick" and g.endswith("_1")]
+    if len(spare) != 1 or (opened and opened != spare[0]):
+        return None
+    return inventory_trade(state, spare[0], bool(opened), "spare")
+
+
+def inventory_trade(state, target, opened, suffix):
     matches = []
     for c in state["ui"].get("inventory", ()):
         path = c.get("path", "")
@@ -138,11 +155,11 @@ def pistol_action(state, opened):
             continue
         name = path.rsplit("/", 1)[-1]
         if not opened:
-            if c.get("item") != PISTOL or not name.lstrip("@").startswith("InventoryElement"):
+            if c.get("item") != target or not name.lstrip("@").startswith("InventoryElement"):
                 continue
         elif (name not in ("RecycleButton", "DiscardButton", "SellButton")
-              or c.get("item") not in (None, PISTOL)):
+              or c.get("item") not in (None, target)):
             continue
-        role = "recycle_pistol" if opened else "open_pistol"
-        matches.append(dict(id=path, name=name, role=role, enabled=True, choice=dict(id=PISTOL)))
+        role = ("recycle_" if opened else "open_") + suffix
+        matches.append(dict(id=path, name=name, role=role, enabled=True, choice=dict(id=target)))
     return matches[0] if len(matches) == 1 else None

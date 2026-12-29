@@ -131,10 +131,11 @@ class BridgeClient:
         self._send_unchecked(message, timeout_sec)
 
     def _write_final_action(
-        self, action: int, sequence: int, timeout_sec: float = 10.0
+        self, action: int, sequence: int, timeout_sec: float = 10.0, *, stop_exit: int = 0
     ) -> None:
-        message = action_message(action, sequence)
-        self._last_action = dict(message)
+        message = action_message(action, sequence, stop_exit=stop_exit)
+        # A reconnect invalidates the old geometry. Do not replay an exit.
+        self._last_action = action_message(action, sequence) if stop_exit else dict(message)
         self._send_unchecked(message, timeout_sec)
 
     def _pop_buffered_message(self) -> dict[str, Any] | None:

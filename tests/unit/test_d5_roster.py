@@ -8,7 +8,7 @@ import pytest
 
 from brotato_ai.control.trajectory import melee_loadout, safe_stop
 from brotato_ai.domain.decisions import HazardRisk
-from brotato_ai.ui.roster import PROFILES, RosterBuild, preferred
+from brotato_ai.ui.roster import PROFILES, RosterBuild, main_stat, preferred
 from v4.d5_loadout import LABEL, RANGER, native_choice, valid_inventory
 from v4.d5_menu import D5Menu
 from v4.d5_scoreboard import ROSTER, render
@@ -102,6 +102,220 @@ def test_stat_adaptation_and_slot_limit():
     assert eng.score(dict(id="item_turret")) > 20
 
 
+def test_vampire_preserves_primitive_health_and_full_health_stick_damage():
+    c = "character_vampire"
+    assert preferred(c, ["weapon_sharp_tooth_1", "weapon_stick_1"]) == "weapon_stick_1"
+    build = RosterBuild.from_state(c, 4, Counter(percent_damage=-60), Counter(), 15,
+                                  dict(weapons=[dict(id="weapon_stick_1")]*4))
+    assert build.score(dict(id="weapon_stick_1")) > 0 > build.score(dict(id="weapon_scissors_2"))
+
+
+def test_ice_cube_needs_an_elemental_hit_not_a_positive_stat():
+    weapons = ["weapon_double_barrel_shotgun_1"] * 5 + ["weapon_shredder_1"]
+    ice = dict(id="item_ice_cube", price=93, effects=[dict(
+        key="stat_elemental_damage", custom_key="enemy_percent_damage_taken", value=10)])
+    def build(names):
+        return RosterBuild.from_state("character_masochist", 9, Counter(elemental_damage=5),
+                                      Counter(), 31, dict(weapons=[dict(id=w) for w in names]))
+    assert build(weapons).buy_priority(ice, 107) == 0
+    assert build(weapons).score(ice) == 0
+    assert build(["weapon_taser_1"]*6).buy_priority(ice, 107) > 0
+    assert build(["weapon_taser_1"]*6).score(ice) > build(weapons[:-1]+["weapon_taser_1"]).score(ice)
+
+
+def test_lucky_stacks_sticks_and_prioritizes_recovery_from_slow_start():
+    character = "character_lucky"
+    stick = "weapon_stick_1"
+    assert preferred(character, ["weapon_slingshot_1", stick]) == stick
+    stats = Counter(attack_speed=-35, speed=6, luck=100)
+    def build(n):
+        return RosterBuild.from_state(character, 6, stats, Counter(), 32,
+                                      dict(weapons=[dict(id=stick)] * n))
+    def change(key, value):
+        return dict(id="upgrade_"+key, effects=[dict(key="stat_"+key, value=value)])
+    assert build(4).score(dict(id=stick)) > 0 > build(4).score(dict(id="weapon_spear_1"))
+    full = build(6)
+    speed = change("attack_speed", 10)
+    melee = change("melee_damage", 4)
+    assert full.score(speed) > full.score(melee) > 0
+    assert full.score(melee) < build(1).score(melee)
+    assert full.score(dict(id="item_cyberball")) > 30
+
+
+def test_cyborg_equips_both_halves_and_keeps_buying_ranged_scaling():
+    def cyborg(n_guns, n_tools, wave=4):
+        ids = ["weapon_minigun_3"] + ["weapon_smg_1"]*(n_guns-1) + ["weapon_wrench_1"]*n_tools
+        return RosterBuild.from_state("character_cyborg", wave, Counter(), Counter(), 38,
+                                      dict(weapons=[dict(id=w) for w in ids]))
+    wrench, gun = dict(id="weapon_wrench_1"), dict(id="weapon_smg_1")
+    assert preferred("character_cyborg", [gun["id"], wrench["id"]]) == wrench["id"]
+    assert cyborg(1, 0).score(wrench) > cyborg(1, 0).score(gun)
+    assert cyborg(1, 2).score(wrench) < cyborg(1, 2).score(gun)
+    assert cyborg(5, 0).score(gun) < 0 < cyborg(5, 0, 7).score(gun)
+    build = cyborg(2, 4)
+    assert main_stat(build.character, build.weapons) == "ranged_damage"
+    assert build.score(dict(effects=[dict(key="stat_ranged_damage", value=1)])) > 10
+    assert build.score(dict(effects=[dict(key="stat_melee_damage", value=10)])) == 0
+    assert cyborg(1, 0).score(dict(id="item_turret")) > build.score(dict(id="item_turret")) > 0
+
+
+def test_stick_stacks_reserve_slots_but_can_recover_from_dry_shops():
+    def wildling(wave, count):
+        return RosterBuild.from_state("character_wildling", wave, Counter(), Counter(), 43,
+                                      dict(weapons=[dict(id="weapon_stick_1")]*count))
+    spear = dict(id="weapon_spear_1")
+    assert wildling(7, 3).score(spear) < 0
+    assert wildling(8, 3).score(spear) > 0
+    assert wildling(8, 5).score(spear) < 0
+    assert wildling(8, 5).score(dict(id="weapon_stick_1")) > 0
+    assert wildling(12, 5).score(spear) > 0
+    assert wildling(9, 5).score(dict(id="weapon_stick_2")) > 0
+    full = RosterBuild.from_state("character_wildling", 12, Counter(), Counter(), 44,
+                                   dict(weapons=[dict(id="weapon_stick_2")]*6))
+    assert full.buy_priority(dict(id="weapon_stick_2", price=55), 200) == 0
+
+
+def test_reach_helps_short_melee_until_a_buffer_is_built():
+    def value(current, change, weapon="stick"):
+        build = RosterBuild.from_state("character_wildling", 9, Counter(range=current), Counter(), 43,
+                                       dict(weapons=[dict(id=f"weapon_{weapon}_1")]*6))
+        return build.score(dict(id="upgrade_range_2", effects=[dict(key="stat_range", value=change)]))
+    assert value(-39, 30, "fist") > value(-39, 30) > 12
+    assert value(0, 30) > value(30, 30) > value(70, 30)
+    assert value(5, -30, "fist") < value(5, -30) < value(90, -30)
+
+
+def test_character_damage_from_speed_and_lifesteal():
+    def score(character, weapon, stat, delta):
+        build = RosterBuild.from_state("character_"+character, 9, Counter(speed=40, lifesteal=10),
+                                       Counter(), 42, dict(weapons=[dict(id=f"weapon_{weapon}_1")]*6))
+        return build.score(dict(id="upgrade_"+stat, effects=[dict(key="stat_"+stat, value=delta)]))
+    assert score("speedy", "jousting_lance", "speed", 6) > score("speedy", "stick", "speed", 6) > 15
+    assert score("vampire", "sharp_tooth", "lifesteal", 3) > score("vampire", "scissors", "lifesteal", 3)
+    assert score("knight", "sword", "armor", 2) > score("gladiator", "sword", "armor", 2)
+
+
+def test_lich_prices_effective_changes_and_prioritizes_speed_over_more_health():
+    stats = Counter(ranged_damage=5.5, attack_speed=38, speed=13, lifesteal=12, hp_regeneration=10)
+    guns = dict(weapons=[dict(id="weapon_smg_2")]*6)
+    lich = RosterBuild.from_state("character_lich", 12, stats, Counter(), 95, guns)
+    plain = RosterBuild.from_state("character_mutant", 12, stats, Counter(), 95, guns)
+
+    def offer(stat, n):
+        return dict(id="upgrade_"+stat, effects=[dict(key="stat_"+stat, value=n)])
+
+    for stat, delta in (("ranged_damage", 3), ("ranged_damage", -1), ("percent_damage", -5)):
+        choice = offer(stat, delta)
+        assert lich.score(choice) == pytest.approx(plain.score(offer(stat, delta / 2)))
+        assert choice["effects"][0]["value"] == delta
+    assert lich.score(offer("attack_speed", 10)) == plain.score(offer("attack_speed", 10))
+    assert lich.score(offer("speed", 6)) > lich.score(offer("max_hp", 9)) > 0
+    assert lich.buy_priority(dict(id="item_alien_eyes", price=110), 140) > 0
+    assert lich.buy_priority(dict(id="item_cute_monkey", price=50,
+                                  effects=[dict(key="stat_ranged_damage", value=-1)]), 140) > 0
+
+
+def test_lich_needs_recovery_and_guns_for_a_single_healing_trigger():
+    guns = dict(weapons=[dict(id="weapon_smg_1")]*4)
+    stats = Counter(lifesteal=10, hp_regeneration=10)
+    b = RosterBuild.from_state("character_lich", 7, stats, Counter(), 27, guns)
+    item = dict(id="item_blood_donation", effects=[dict(key="lose_hp_per_second", value=1)])
+    assert b.score(item) > 0
+    b.items["item_bloody_hand"] = 1
+    assert b.score(item) < 0
+    b.items.clear()
+    for key in ("hp_regeneration", "lifesteal"):
+        stats[key] = 6
+        assert b.score(item) < 0
+        stats[key] = 10
+    b.hp = 12
+    assert b.score(item) < 0
+    b.hp = 30
+    b.weapons = b.weapons[:3]
+    assert b.score(item) < 0
+
+
+def test_sick_picks_escape_speed_after_enough_healing():
+    stats = Counter(hp_regeneration=-101, lifesteal=34, speed=18)
+    build = RosterBuild.from_state("character_sick", 9, stats, Counter(), 46,
+                                   dict(weapons=[dict(id="weapon_smg_2")]*6))
+
+    def offer(stat, n):
+        return dict(id="upgrade_"+stat, effects=[dict(key="stat_"+stat, value=n)])
+
+    regen = offer("hp_regeneration", 4)
+    assert build.score(regen) == 0
+    assert regen["effects"] == [dict(key="stat_hp_regeneration", value=4)]
+    leech = offer("lifesteal", 2)
+    base = build.score(leech)
+    assert build.score(offer("speed", 3)) > base > 0
+    stats["lifesteal"] = 20
+    assert build.score(leech) > base
+    stats["hp_regeneration"] = -2
+    assert build.score(regen) > 0
+
+
+@pytest.mark.parametrize("name", ["character_mutant", "character_sick"])
+def test_prepare_ranged_roster_for_known_horde(tmp_path, name):
+    menu = D5Menu(tmp_path/"run", tmp_path, character=name, new_profile=True, difficulty=5)
+    build = RosterBuild.from_state(name, 10, Counter(speed=20), Counter(), 45,
+                                   dict(weapons=[dict(id="weapon_smg_1")]*6))
+    speed = dict(id="upgrade_speed_2", effects=[dict(key="stat_speed", value=6)])
+    baseline = menu.rate_trade(build, speed)
+    menu.hordes = [17]
+    assert menu.rate_trade(build, speed) == baseline
+    menu.hordes = [12]
+    assert menu.rate_trade(build, speed) > baseline
+    assert menu.rate_trade(build, dict(id="item_bait", price=60), 100) == 0
+
+
+def test_renegade_combat_damage_counts_distinct_common_items_only():
+    stats = Counter(percent_damage=-79)
+    owned = [dict(id="item_" + key, tier=0) for key in
+             ("butterfly", "coffee", "snake", "injection", "duct_tape", "fresh_meat", "coffee")]
+    owned.extend([dict(id="character_renegade", tier=0), dict(id="item_padding", tier=1)])
+    build = RosterBuild.from_state("character_renegade", 5, stats, Counter(i["id"] for i in owned),
+                                   17, dict(items=owned, weapons=[dict(id="weapon_smg_1")] * 5))
+    assert build.stats["percent_damage"] == -67
+    assert stats["percent_damage"] == -79
+
+
+def test_renegade_values_each_common_item_once_and_preserves_native_offer():
+    guns = dict(weapons=[dict(id="weapon_smg_1")] * 6)
+    build = RosterBuild.from_state("character_renegade", 6, Counter(percent_damage=-80),
+                                   Counter(), 30, guns)
+    item = dict(id="item_dynamite", tier=0, price=35, effects=[])
+    first = build.score(item)
+    assert first > 10 and build.buy_priority(item, 50) > 0
+    assert build.score(dict(item, tier=1)) == build.score(dict(item, id="upgrade_test")) == 0
+    assert build.score(dict(item, id="item_bait")) < 0
+    build.stats["percent_damage"] = -60
+    assert build.score(item) == pytest.approx(first / 2)
+    build.items[item["id"]] += 1
+    assert build.score(item) == build.buy_priority(item, 50) == 0
+    assert item["effects"] == []
+    damage = dict(id="upgrade_percent_damage_2", effects=[dict(key="stat_percent_damage", value=10)])
+    assert build.score(damage) == pytest.approx(first / 2)
+    assert damage["effects"][0]["value"] == 10
+
+
+def test_knight_prices_stat_changes_including_bonus_melee():
+    def build(character):
+        return RosterBuild.from_state("character_" + character, 6, Counter(armor=5),
+                                      Counter(), 30, dict(weapons=[dict(id="weapon_sword_2")]*6))
+    def offer(stat, n):
+        return dict(id="upgrade_"+stat, effects=[dict(key="stat_"+stat, value=n)])
+    knight, other = build("knight"), build("gladiator")
+    armor = offer("armor", 2)
+    harvest = offer("harvesting", 10)
+    attack = offer("attack_speed", 10)
+    assert knight.score(armor) > knight.score(offer("melee_damage", 4))
+    assert knight.score(harvest) == pytest.approx(other.score(harvest)*.2)
+    assert knight.score(attack) == pytest.approx(other.score(attack)*.5)
+    assert knight.score(offer("armor", -1)) < other.score(offer("armor", -1))
+    assert harvest["effects"][0]["value"] == attack["effects"][0]["value"] == 10
+
+
 def test_stop_to_fire_only_in_a_safe_lane():
     risks = {i: HazardRisk() for i in range(9)}
     state = dict(player=dict(position=dict(x=0, y=0)), combat=dict(character_id="character_soldier"),
@@ -123,6 +337,51 @@ def test_bull_uses_one_explosion_trigger_with_sufficient_recovery():
     bull.items["item_blood_donation"] = 1
     assert bull.score(blood) < 0
     assert bull.score(dict(id="item_blood_bag")) < 0
+
+
+def test_masochist_prioritizes_damage_and_one_repeatable_trigger():
+    c = "character_masochist"
+    axe = "weapon_ghost_axe_1"
+    assert preferred(c, ["weapon_double_barrel_shotgun_1", "weapon_scissors_1", axe]) == axe
+    b = RosterBuild.from_state(c, 4, Counter(percent_damage=-100, hp_regeneration=20),
+                               Counter(), 23, dict(weapons=[dict(id=axe)] * 5))
+    damage = dict(id="upgrade_percent_damage", effects=[dict(key="stat_percent_damage", value=5)])
+    other = dict(id="upgrade_melee_damage", effects=[dict(key="stat_melee_damage", value=2)])
+    assert b.score(damage) > b.score(other)
+    assert b.buy_priority(dict(id="item_turret", price=19), 36) > 0
+    assert b.score(dict(id="upgrade_harvesting", effects=[dict(key="stat_harvesting", value=5)])) > 15
+    donation = dict(id="item_blood_donation", effects=[dict(key="lose_hp_per_second", value=1)])
+    hand = dict(donation, id="item_bloody_hand")
+    assert b.score(hand) == b.score(donation) > 50
+    b.items["item_bloody_hand"] = 1
+    assert b.score(hand) < 0 and b.score(donation) < 0
+    b.items.clear()
+    b.stats["hp_regeneration"] = 10
+    assert b.score(hand) < 0 and b.score(donation) < 0
+    b.stats["percent_damage"] = 10
+    assert b.score(other) > b.score(damage)
+
+
+def test_golem_skips_healing_but_keeps_health_armor_and_shield_scaling():
+    def golem(weapons):
+        return RosterBuild.from_state("character_golem", 10, Counter(armor=15), Counter(), 82,
+                                      dict(weapons=[dict(id="weapon_"+w) for w in weapons]))
+    def upgrade(key, amount):
+        return dict(id="upgrade_" + key, effects=[dict(key="stat_" + key, value=amount)])
+    shields = golem(["spiky_shield_2"] * 6)
+    mixed = golem(["spiky_shield_2", "rock_2"] * 3)
+    rocks = golem(["rock_2"] * 6)
+    for key in ("lifesteal", "hp_regeneration"):
+        assert shields.score(upgrade(key, 4)) == shields.score(upgrade(key, -4)) == 0
+    assert shields.score(dict(id="item_cute_monkey")) == 0
+    armor = upgrade("armor", 2)
+    melee = upgrade("melee_damage", 4)
+    assert shields.score(armor) > mixed.score(armor) > rocks.score(armor) > 0
+    assert rocks.score(melee) > mixed.score(melee) > shields.score(melee) == 0
+    hp = upgrade("max_hp", 8)
+    mixed_offer = dict(hp, effects=hp["effects"] + upgrade("hp_regeneration", -3)["effects"])
+    assert shields.score(mixed_offer) == shields.score(hp) > 0
+    assert len(mixed_offer["effects"]) == 2
 
 
 def test_ghost_values_dodge_above_sixty():
@@ -245,6 +504,23 @@ def test_report_counts_only_completed_characters():
     assert "Paused · 47 remaining · Ranger next" in render({}, None, "now", paused=True)
     live = RANGER, dict(result="Playing", wave=12, hp=30, max_hp=35)
     assert "Ranger · Wave 12 · Pausing after this game" in render({}, live, "now", paused=True)
+
+
+def test_pacifist_saves_slots_for_support_and_prioritizes_survival():
+    def build(wave, count):
+        return RosterBuild.from_state("character_pacifist", wave, Counter(speed=24, dodge=24),
+                                      Counter(), 42, dict(weapons=[dict(id="weapon_hand_1")]*count))
+    early = build(4, 3)
+    assert early.score(dict(id="weapon_hand_1")) > 0
+    assert early.score(dict(id="weapon_fist_2")) < 0
+    assert early.score(dict(id="weapon_taser_1")) < 0
+    assert build(6, 4).score(dict(id="weapon_taser_1")) > 0
+    late = build(17, 6)
+    assert late.score(dict(id="weapon_taser_1")) < 0
+    assert late.score(dict(id="item_silver_bullet")) <= 0
+    assert late.score(dict(id="item_snail")) > 30
+    assert late.score(dict(id="item_adrenaline")) > 25
+    assert late.score(dict(id="upgrade_dodge", effects=[dict(key="stat_dodge", value=6)])) > 16
 
 
 def test_status_lock_does_not_abort_combat(tmp_path, monkeypatch):

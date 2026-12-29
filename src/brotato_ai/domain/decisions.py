@@ -122,6 +122,15 @@ class DecisionTrace:
     wave_number: int = 0
     pickup_suppressed: bool = False
     boss_context: dict | None = None
+    battle_tactic: str = ""
+    input_delay_s: float | None = None
+    stop_exit: int = 0
+    guard_action: int | None = None
+    guard_source: str = ""
+    guard_tactic: str = ""
+    policy_fraction: float = 0.
+    policy_eligible: bool = False
+    policy_released: bool = False
 
     @property
     def hazard_overridden(self) -> bool:
@@ -141,6 +150,12 @@ class DecisionTrace:
             "requested_action": self.decision.requested_action,
             "final_action": self.decision.applied_action,
             "decision_source": self.source,
+            "guard_action": self.guard_action,
+            "guard_source": self.guard_source,
+            "guard_tactic": self.guard_tactic,
+            "policy_fraction": self.policy_fraction,
+            "policy_eligible": self.policy_eligible,
+            "policy_released": self.policy_released,
             "wave_number": self.wave_number,
             "pickup_suppressed": self.pickup_suppressed,
             "boss_context": self.boss_context,
@@ -151,6 +166,9 @@ class DecisionTrace:
             "hazard_override": self.hazard_overridden,
             "recovery_mode": self.recovery_active,
             "tactical_state": self.tactical_state,
+            "battle_tactic": self.battle_tactic,
+            "input_delay_s": self.input_delay_s,
+            "stop_exit": self.stop_exit,
             "escape_remaining": int(self.escape_remaining),
             "escape_remaining_ms": float(self.escape_remaining_ms),
             "escape_side": int(self.escape_side),
