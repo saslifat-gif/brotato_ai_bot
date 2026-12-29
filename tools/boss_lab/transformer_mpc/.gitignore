@@ -13,3 +13,6 @@
 !/jepa/jepa.pt
 !/shop256/transformer.pt
 !/refine/refiner.pt
+/mpc/holdout/cache/
+/mpc/holdout/replay/
+/mpc/holdout/*.log

@@ -10,7 +10,22 @@ Streamer starts with a Slingshot. The temporal Transformer, JEPA model, latent r
 
 The planner first scores continuing straight. If the projected danger is low it accepts the proposal. Otherwise it evaluates up to 81 action pairs. It projects six ticks of the first move and twelve ticks of a possible follow-up move, checking swept distances every three ticks. It penalizes enemy and projectile contact, attack zones, running into walls, corner entrapment, unnecessarily discarding the controller's proposal and abrupt turns. It uses current velocities, movement lag and arena boundaries. It does not read future random draws, advance the true simulator into the future or train on upcoming frames. It can mispredict turns, attacks, kills and new spawns.
 
-## Results
+## Fresh paired test with all-wave HP-aware aggression
+
+[Fresh dots replay](holdout/Fresh.html) · [Wave totals](holdout/by_wave.csv) · [Paired results](holdout/summary.json)
+
+Both controllers used the same frozen models, shop policy and HP-aware aggression on every wave. Only the planner changed, starting at wave 11. We ran both arms from wave 1 on seeds 722001–722128 and 822001–822128. The first ten waves matched exactly on every pair.
+
+| MPC | Survived wave 20 | Killed both final bosses | Wave 19 deaths |
+| --- | ---: | ---: | ---: |
+| Off | 139/256 (54.3%) | 88 | 48 |
+| On | 222/256 (86.7%) | 145 | 5 |
+
+MPC changed 71,912 of 3,602,500 movement proposals (2.0%). It gained 96 wins and lost 13, a net improvement of 32.4 percentage points. All 222 MPC runs reaching wave 20 survived. A timer clear counts as a win. These results measure the whole campaign in the simulator, including changes in purchases as movement affects income.
+
+Open Fresh.html locally. Campaign shows seed 722001. Win gained and Win lost jump to the first examples of each outcome, seeds 722005 and 722029.
+
+## Original results
 
 | HP-aware targeting | MPC | Clears / 256 | Killed both bosses | Wave 19 deaths |
 | --- | --- | ---: | ---: | ---: |
@@ -46,4 +61,22 @@ done
 python3 mpc/results.py
 python3 mpc/replay.py
 python3 mpc/pack.py
+```
+
+### Reproduce the fresh paired test
+
+Run `python3 mpc/holdout.py` alone to verify the supplied records and recalculate the summary. To regenerate both batches and the interactive replay, use the same environment as above.
+
+```sh
+python3 mpc/build.py
+for seed in 722001 822001
+do
+  for arm in off on
+  do
+    python3 mpc/holdout.py "$arm" "$seed"
+  done
+done
+python3 mpc/holdout.py
+python3 mpc/fresh_replay.py
+python3 mpc/fresh_pack.py
 ```

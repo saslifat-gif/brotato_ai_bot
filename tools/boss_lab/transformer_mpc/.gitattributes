@@ -3,3 +3,4 @@
 *.pt binary
 mpc/MPC.mp4 binary
 mpc/MPC.html -diff linguist-generated=true
+mpc/holdout/Fresh.html -diff linguist-generated=true

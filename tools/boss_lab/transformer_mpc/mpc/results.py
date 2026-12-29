@@ -1,3 +1,4 @@
+from replay_io import read
 from pathlib import Path
 import csv, json, math, statistics
 from collections import Counter
@@ -7,31 +8,6 @@ ROOT = D.parent
 blocks = [291201, 391201]
 arms = ["elite", "eliteM", "all", "allM"]
 seeds = [i for s in blocks for i in range(s, s + 128)]
-
-
-def read(path):
-    with path.open() as f:
-        return [
-            {
-                k: v
-                if k in ("actions", "policy", "guns", "event")
-                else float(v)
-                if k
-                in (
-                    "scale",
-                    "xp",
-                    "predator",
-                    "invoker",
-                    "boss_damage",
-                    "total_damage",
-                    "predator_range",
-                    "invoker_range",
-                )
-                else int(v)
-                for k, v in row.items()
-            }
-            for row in csv.DictReader(f)
-        ]
 
 
 def win(key, w=20):

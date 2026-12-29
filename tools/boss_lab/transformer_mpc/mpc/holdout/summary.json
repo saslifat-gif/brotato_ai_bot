@@ -1,0 +1,282 @@
+{
+  "blocks": [
+    722001,
+    822001
+  ],
+  "seeds": 256,
+  "results": {
+    "off": {
+      "blocks": [
+        70,
+        69
+      ],
+      "cleared": 139,
+      "reached": 140,
+      "both": 88,
+      "one_or_more": 126,
+      "decisions": 0,
+      "searches": 0,
+      "overrides": 0,
+      "waves": [
+        {
+          "wave": 1,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 2,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 3,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 4,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 5,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 6,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 7,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 8,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 9,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 10,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 11,
+          "entered": 256,
+          "cleared": 243,
+          "died": 13
+        },
+        {
+          "wave": 12,
+          "entered": 243,
+          "cleared": 241,
+          "died": 2
+        },
+        {
+          "wave": 13,
+          "entered": 241,
+          "cleared": 240,
+          "died": 1
+        },
+        {
+          "wave": 14,
+          "entered": 240,
+          "cleared": 231,
+          "died": 9
+        },
+        {
+          "wave": 15,
+          "entered": 231,
+          "cleared": 202,
+          "died": 29
+        },
+        {
+          "wave": 16,
+          "entered": 202,
+          "cleared": 201,
+          "died": 1
+        },
+        {
+          "wave": 17,
+          "entered": 201,
+          "cleared": 194,
+          "died": 7
+        },
+        {
+          "wave": 18,
+          "entered": 194,
+          "cleared": 188,
+          "died": 6
+        },
+        {
+          "wave": 19,
+          "entered": 188,
+          "cleared": 140,
+          "died": 48
+        },
+        {
+          "wave": 20,
+          "entered": 140,
+          "cleared": 139,
+          "died": 1
+        }
+      ]
+    },
+    "on": {
+      "blocks": [
+        110,
+        112
+      ],
+      "cleared": 222,
+      "reached": 222,
+      "both": 145,
+      "one_or_more": 204,
+      "decisions": 3602500,
+      "searches": 395215,
+      "overrides": 71912,
+      "waves": [
+        {
+          "wave": 1,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 2,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 3,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 4,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 5,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 6,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 7,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 8,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 9,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 10,
+          "entered": 256,
+          "cleared": 256,
+          "died": 0
+        },
+        {
+          "wave": 11,
+          "entered": 256,
+          "cleared": 254,
+          "died": 2
+        },
+        {
+          "wave": 12,
+          "entered": 254,
+          "cleared": 254,
+          "died": 0
+        },
+        {
+          "wave": 13,
+          "entered": 254,
+          "cleared": 254,
+          "died": 0
+        },
+        {
+          "wave": 14,
+          "entered": 254,
+          "cleared": 251,
+          "died": 3
+        },
+        {
+          "wave": 15,
+          "entered": 251,
+          "cleared": 236,
+          "died": 15
+        },
+        {
+          "wave": 16,
+          "entered": 236,
+          "cleared": 236,
+          "died": 0
+        },
+        {
+          "wave": 17,
+          "entered": 236,
+          "cleared": 231,
+          "died": 5
+        },
+        {
+          "wave": 18,
+          "entered": 231,
+          "cleared": 227,
+          "died": 4
+        },
+        {
+          "wave": 19,
+          "entered": 227,
+          "cleared": 222,
+          "died": 5
+        },
+        {
+          "wave": 20,
+          "entered": 222,
+          "cleared": 222,
+          "died": 0
+        }
+      ]
+    }
+  },
+  "gained": 96,
+  "lost": 13,
+  "p_exact_mcnemar": 8.303445016382139e-17
+}
