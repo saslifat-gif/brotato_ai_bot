@@ -88,7 +88,7 @@ def tiers_at_exit(shop):
     return {w:sum(t)/len(t) for w,t in weapon_levels(shop).items()}
 
 
-def collect(names,seconds,*,ticks=None,elite_limit=None):
+def collect(names,seconds,*,ticks=None,elite_limit=None,only_wave=None):
     import json
     from tools.launch.streamer_shop import RUNS
     from tools.launch.streamer_elites import annotate
@@ -118,7 +118,8 @@ def collect(names,seconds,*,ticks=None,elite_limit=None):
                 healing_positions(combat,map(json.loads,f))
     def with_elites(row,previous,immune):
         return pack(row,encode(row,previous,immune))
-    data=sim.collect(names,seconds,character=CHAR,rates=RATES,encode=with_elites,annotate=enrich,ticks=ticks)
+    rates=RATES if only_wave is None else {only_wave:RATES[only_wave]}
+    data=sim.collect(names,seconds,character=CHAR,rates=rates,encode=with_elites,annotate=enrich,ticks=ticks)
     rows,_,_,groups=data
     for j,name in enumerate(names):
         path=RUNS/name/'match-001/encounters.jsonl'

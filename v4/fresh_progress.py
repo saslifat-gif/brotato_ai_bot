@@ -200,6 +200,16 @@ def verify_game(folder):
                 arena["updates"] or arena["sha256"] != cfg["arena_trial"]["sha256"] or
                 digest(folder/"arena_final.zip") != arena["sha256"]):
             raise ValueError("Expected frozen arena gameplay")
+        movement = cfg["arena_trial"].get("movement")
+        if movement and movement.get("name") == "boss_lab_large":
+            archive = folder / "boss-lab"
+            if (status.get("movement_model") != movement["name"] or
+                    status.get("large_predictions") != check["inference_only"] or
+                    arena.get("movement") != dict(movement, decisions=check["inference_only"], updates=0)
+                    or digest(archive/"large.pt") != movement["sha256"]
+                    or digest(archive/"actor.npy") != movement["head"]
+                    or digest(archive/"batch.so") != movement["library"]):
+                raise ValueError("The frozen Boss Lab policy or its decision count changed")
     if cfg.get("background_updates") or cfg.get("inference_only"):
         with open_log(match / "decisions.jsonl") as stream:
             decisions = sum(1 for line in stream if line.strip())

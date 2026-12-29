@@ -552,7 +552,8 @@ def damage_event(recent, now):
             return sum(((v.get(k) or 0) - (pos.get(k) or 0))**2 for k in ("x", "y"))
         keys = ("id", "position", "velocity", "radius", "runtime_id", "is_attacking",
                 "is_boss", "is_elite", "is_charging", "movement_type", "health", "hostile", "observed_damage",
-                "max_health", "contact_damage", "boss_roster", "owner_id", "owner_runtime_id")
+                "max_health", "contact_damage", "boss_roster", "owner_id", "owner_runtime_id",
+                "forecast_velocity")
         return [{k: a[k] for k in keys if k in a} for a in sorted(actors, key=sqdist)[:6]]
 
     frames = []
@@ -565,6 +566,7 @@ def damage_event(recent, now):
         weapons = (state.get("combat") or {}).get("weapons") or ()
         ready = [w for w in weapons if w.get("ready") and not w.get("is_reloading")]
         frames.append(dict(tick=state.get("tick"), time=state.get("published_at_ms"),
+                           physics_frame=state.get("physics_frame"), physics_hz=state.get("physics_hz"),
                            player=state["player"], action=action,
                            ready_count=len(ready), ready_damage=sum(w.get("damage") or 0 for w in ready),
                            additional_shots=state.get("additional_shots"),
@@ -708,6 +710,7 @@ def _train(game, menu, learner, output, limit, journal):
     continuous = isinstance(learner, ContinuousLearner)
     frozen = getattr(learner, "frozen", False)
     total = 0.0
+    large = getattr(learner, "boss_lab", None)
     last_wave = 0
     focus, rate = ("frozen", 0.) if frozen else ("base", 1e-4)
     shaping = 0.0
@@ -737,7 +740,11 @@ def _train(game, menu, learner, output, limit, journal):
         collections = gc.get_stats()
         cpu_start = time.thread_time_ns()
         predict_start = time.perf_counter_ns()
-        decision = learner.predict(obs)
+        if large is not None:
+            prev = (recent[-1][1] if recent and recent[-1][0]["wave"]["number"] == state["wave"]["number"] else 0)
+            decision = large.predict(state, prev or 0)
+        else:
+            decision = learner.predict(obs)
         prediction_us = (time.perf_counter_ns() - predict_start) // 1000
         prediction_cpu_us = (time.thread_time_ns()-cpu_start)//1000
         collected = [i for i, row in enumerate(gc.get_stats())
@@ -745,7 +752,14 @@ def _train(game, menu, learner, output, limit, journal):
         after, reward, done, truncated, info = game.step(decision[0])
         step_end = time.perf_counter_ns()
         work_cpu_start = time.thread_time_ns()
-        recent.append((state, info.get("applied_action")))
+        recorded = state
+        if large is not None and large.shot_velocities:
+            # Keep the bridge readings intact for the shared movement pipeline.
+            recorded = dict(state, projectiles=[
+                dict(shot, forecast_velocity=large.shot_velocities[shot["runtime_id"]])
+                if shot.get("runtime_id") in large.shot_velocities else shot
+                for shot in state["projectiles"]])
+        recent.append((recorded, info.get("applied_action")))
         if timing := control_timing(state, game.last_state, info, prediction_us):
             # The preceding step delivered the observation used by this command.
             # Time from receipt through normalization, reward and vectorization,
@@ -858,6 +872,8 @@ def _train(game, menu, learner, output, limit, journal):
                 "steps": learner.steps,
                 "updates": learner.updates,
                 "frozen": frozen,
+                **({"movement_model": "boss_lab_large", "large_predictions": large.steps,
+                    "shot_tracking": large.tracker.counts()} if large else {}),
                 "reward": round(total, 3),
                 "safety_overrides": overrides,
                 "policy_unchanged": live_steps - overrides,
@@ -894,6 +910,7 @@ def _train(game, menu, learner, output, limit, journal):
             journal.status(output / "status.json", stats)
             journal.replace(
                 RUNS / "overlay.txt",
+                f"BOSS LAB LARGE   |   WAVE {wave}   |   INFERENCE ONLY" if large else
                 f"ARENA MODEL   |   WAVE {wave}   |   INFERENCE ONLY" if frozen else
                 f"AI TRAINING   |   WAVE {wave}   |   {learner.updates} PPO UPDATES"
             )
@@ -1055,6 +1072,14 @@ def main():
             if specialist == "streamer":
                 from v4.streamer_shop import freeze
                 trial["shop"] = freeze(ROOT, output)
+                large_request = RUNS / "streamer-large-once.json"
+                if args.next_profile and large_request.is_file():
+                    params = json.loads(large_request.read_bytes())
+                    if params["parent"] == saved.name:
+                        from v4.streamer_large import StreamerLarge
+                        learner.boss_lab = StreamerLarge(ROOT, output, params)
+                        trial["movement"] = learner.boss_lab.meta
+                        large_request.rename(output / "streamer-large-request.json")
             print(specialist, "arena branch", trial, flush=True)
     frozen = getattr(learner, "frozen", False)
     learner.movement_budget = bool(args.new_profile or saved)
@@ -1192,6 +1217,10 @@ def main():
                 # The trained branch stays in arena_final.zip. Preserve the exact
                 # loaded general-policy file for the next independent game.
                 trial = dict(trial, final=learner.previous, reload=True, updates=learner.updates)
+                if hasattr(learner, "boss_lab"):
+                    trial["movement"] = learner.boss_lab.verify()
+                    if trial["movement"]["decisions"] != learner.inference_only:
+                        raise RuntimeError("Missing large-model decisions")
                 shutil.copyfile(source, output / "policy_final.zip")
                 carried = load_temporal_checkpoint(output / "policy_final.zip", device="cpu")
                 if weights(carried) != carry.initial:
