@@ -1,0 +1,16 @@
+__pycache__/
+*.pt
+*.pyc
+*.gz
+*.so
+*.lib
+*.exp
+*.exe
+*.pdb
+*.obj
+*.dll
+/runs/
+/Compare.html
+/learning.json
+/pairs.csv
+/results.json

@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bull • Shop comparison</title>
+<style>
+*{box-sizing:border-box}body{background:#101718;color:#edf4ed;margin:0 auto;padding:32px 16px 52px;max-width:1050px;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+small,th,label{color:#b2c8c5;font-weight:550}small{letter-spacing:.1em}h1{margin:6px 0;font-size:clamp(28px,4vw,40px);letter-spacing:-.04em}h2{margin:4px 0;font-size:21px}p{color:#aec5c2;margin:7px 0 18px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.grid>div,article{padding:18px;background:#192526;border-radius:14px;border:1px solid #324446;min-width:0}article{margin:14px 0} .grid>div:first-child h2,.grid>div:first-child b{color:#94dbff}.grid>div:last-child h2,.grid>div:last-child b{color:#bcea8e}b{font-size:24px}
+nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0}select,button{background:#223637;color:#eaf4f3;font:inherit;padding:8px;border:1px solid #465a58;border-radius:7px;cursor:pointer;max-width:100%}button:hover{border-color:#bcea8e}
+table{border-collapse:collapse;width:100%;margin-top:10px}th,td{text-align:right;padding:8px 4px;border-top:1px solid #354647}th:first-child,td:first-child{text-align:left}th{font-size:13px}em{color:#fbd28d;font-size:13px;font-style:normal}svg{width:100%;height:65px;display:block;margin:10px 0}summary{cursor:pointer}#chart{display:flex;align-items:end;gap:2px;height:78px;margin:10px 0}#chart i{flex:1;background:#7da5ac;border-radius:3px 3px 0 0}#chart .best{background:#bcea8e}
+@media(max-width:720px){.grid{grid-template-columns:1fr;gap:10px}.grid>div,article{padding:12px}body{font-size:14px}b{font-size:21px}}
+</style>
+<small>BULL &nbsp; / &nbsp; OFFLINE ARENA &nbsp; / &nbsp; DANGER 5 SHOP</small>
+<h1>Which shop kept Bull alive?</h1>
+<p>128 paired campaigns with identical combat weights and seed schedules. Each shop controls the next build. Different purchases and rerolls can change later offers.</p>
+<div id="scores" class="grid"></div><p id="cohort"></p>
+<article><details><summary>Training and recorded choices &nbsp; · &nbsp; 256,025 parameters</summary><div id="chart"></div>
+<p>Validation agreement by epoch, starting at 75%. Green marks the checkpoint selected at epoch 17. The model learned from 68,188 decisions on simulated shop screens.</p>
+<table><thead><tr><th>Choice</th><th>Simulated test</th><th>Recorded match 020</th></tr></thead><tbody id="checks"></tbody></table>
+<p>The recorded test checks one decision at a time on 95 real screens. It includes four cards outside the training vocabulary. Agreement measures imitation, not survival.</p></details></article>
+<h2>Compare receipts</h2>
+<nav><label>Seed <select id="seed"></select></label><label>Wave <select id="wave"></select></label><button id="diff">Next different outcome</button></nav>
+<div id="boards" class="grid"></div>
+<p>All amounts are materials. A negative cost credits the wallet. The offer pool comes from matches 019 and 021. Triggered effects and native rarity rules are approximate.</p>
+<script>
+const {stats,runs,learn,live}=DATA_HERE;
+const $=x=>document.getElementById(x),policyNames=['Original rules','Shop Transformer'],keys=Object.keys(runs),labels={buy:'Buy',lock:'Lock toggle',take_item:'Take',recycle_item:'Recycle',reroll:'Reroll',next_wave:'Next wave',upgrade_choice:'Upgrade'};
+const tidy=x=>x?x.replace(/^(item|upgrade)_/,'').replaceAll('_',' ').replace(/^./,v=>v.toUpperCase()):'';
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const won=s=>s.length===20&&!!s.at(-1).ok;
+const different=keys.filter(k=>won(runs[k][0])!==won(runs[k][1]));
+$('scores').innerHTML=[stats.rules,stats.transformer].map((m,i)=>'<div><h2>'+policyNames[i]+'</h2><b>'+m.wins+' / 128</b> &nbsp; '+(100*m.wins/128).toFixed(1)+'% clears<br>'+m.mean_end_hp+' mean final HP · '+m.mean_spent+' average spent<br>'+m.boss_kills+' runs defeated both final bosses</div>').join('');
+$('cohort').textContent='HP and spending averages use the '+stats.both+' seeds both cleared. Outcomes differed on '+different.length+' seeds.';
+for(const row of learn.history){let b=document.createElement('i');b.style.height=(row.validation-.75)*500+'%';b.title='Epoch '+row.epoch+' · '+(100*row.validation).toFixed(2)+'%';if(row.epoch===learn.best_epoch)b.className='best';$('chart').append(b)}
+for(let k of [...Object.keys(learn.test.by_role),'total']){let a=learn.test.by_role[k]||[learn.test.correct,learn.test.count],b=live.by_role[k]||[live.matched,live.total];$('checks').innerHTML+='<tr><td>'+(labels[k]||'All choices')+'</td><td>'+a.join(' / ')+'</td><td>'+b.join(' / ')+'</td></tr>'}
+for(let k of keys)$('seed').add(new Option(k+(different.includes(k)?' *':''),k));
+for(let w=1;w<=20;w++)$('wave').add(new Option(w,w));
+function render(){
+ const w=+$('wave').value;
+ $('boards').innerHTML=runs[$('seed').value].map((seq,i)=>{
+ const r=seq[w-1];let h='<h2>'+policyNames[i]+'</h2><small>'+(won(seq)?'CLEARED 20 WAVES':'FELL ON WAVE '+seq.length)+'</small>';
+ if(!r)return '<div>'+h+'<p>Run ended before this wave.</p></div>';
+ h+='<p>'+esc(tidy(r.event))+' · '+r.h+' HP left · '+r.blast+' blast</p>';
+ if(!r.acts.length)return '<div>'+h+'No shop after this wave.</div>';
+ h+='<strong>'+r.cash+' in · '+r.spent+' net spent · '+r.end+' left</strong><table><tr><th>Action</th><th>Cost</th><th>Left</th></tr>';
+ for(let [a,c,v] of r.acts){let [k,id]=a.split(':');h+='<tr><td>'+esc(labels[k]||k)+' '+esc(tidy(id))+'</td><td>'+(c||'—')+'</td><td>'+v+'</td></tr>'}
+ return '<div>'+h+'</table>'+(r.part?'<em>Partial effects include '+esc(r.part.split(' ').map(tidy).join(', '))+'.</em>':'')+'</div>'
+ }).join('')
+}
+function next(){let seed=different[(different.indexOf($('seed').value)+1)%different.length]||keys[0];$('seed').value=seed;$('wave').value=Math.max(1,Math.min(...runs[seed].map(x=>x.length))-1);render()}
+$('diff').onclick=next;$('diff').disabled=!different.length;$('seed').onchange=$('wave').onchange=render;next();
+</script></html>

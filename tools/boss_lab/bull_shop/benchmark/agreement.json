@@ -1,0 +1,35 @@
+{
+  "matched": 71,
+  "total": 95,
+  "by_role": {
+    "upgrade_choice": [
+      16,
+      19
+    ],
+    "buy": [
+      25,
+      35
+    ],
+    "next_wave": [
+      12,
+      14
+    ],
+    "take_item": [
+      1,
+      1
+    ],
+    "reroll": [
+      13,
+      18
+    ],
+    "lock": [
+      3,
+      7
+    ],
+    "recycle_item": [
+      1,
+      1
+    ]
+  },
+  "unseen_cards": 4
+}

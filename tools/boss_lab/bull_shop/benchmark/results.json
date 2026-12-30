@@ -1,0 +1,43 @@
+{
+  "rules": {
+    "wins": 127,
+    "losses": {
+      "6722074": 11
+    },
+    "boss_kills": 0,
+    "events": {
+      "upgrade_choice": 3080,
+      "lock": 887,
+      "reroll": 4183,
+      "buy": 8983,
+      "next_wave": 2423,
+      "recycle_item": 250,
+      "take_item": 170
+    },
+    "mean_end_hp": 102.14,
+    "mean_spent": 5529.89,
+    "mean_blast": 392.06
+  },
+  "transformer": {
+    "wins": 126,
+    "losses": {
+      "6722057": 12,
+      "6722079": 11
+    },
+    "boss_kills": 3,
+    "events": {
+      "upgrade_choice": 3045,
+      "lock": 932,
+      "reroll": 4007,
+      "buy": 8889,
+      "next_wave": 2415,
+      "take_item": 201,
+      "recycle_item": 285
+    },
+    "mean_end_hp": 103.84,
+    "mean_spent": 5510.19,
+    "mean_blast": 402.57
+  },
+  "both": 125,
+  "guards": 5
+}

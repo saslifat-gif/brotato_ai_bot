@@ -1,0 +1,7 @@
+{
+  "bull_shop.pt": "a10b6e3f8a982bc3a9546ea412d8fff0fdae473d81171bff92a63c3c4a47f146",
+  "runtime/bull/attack/attack.pt": "b09faf8fbd78e080853f21a820b6b397014ef73b57c6fc357d8cb229fafd6597",
+  "runtime/jepa/jepa.pt": "220f01062fabd89a7a18b14091d513ccb1d2fe9d61213b74bfc199bd06808468",
+  "runtime/jepa/temporal.pt": "f63527738203254c9a928e67ec48f0d9b993f3ad808131dc448336a1d0774faa",
+  "runtime/refine/refiner.pt": "8da872d5d4d7c31674b210ab9d14b59adc31a7d17a3088af936874ca1f45d191"
+}

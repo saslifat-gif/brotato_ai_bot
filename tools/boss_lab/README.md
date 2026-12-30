@@ -1,5 +1,7 @@
 # Boss dodging experiment
 
+[Offline Bull arena with shop policies and explosion tests](bull_shop/README.md)
+
 After running the reproduction commands below, open BossLab.html to compare the original dot demo or the smaller predictor with the large one. Play from the highlighted section, press Replay for the whole wave, or use Space and arrow keys. The sample replays use the original seeds 181 and 183. The results panel uses separate evaluation seeds. A player can survive a timed wave without killing the boss.
 
 ## Implementation
