@@ -6,6 +6,7 @@ Use the same runtime to record demonstrations, train policies, or evaluate a run
 | Task | Start here |
 | --- | --- |
 | Evaluate decisions and measure outcomes | [Lifat’s mathematical method](docs/mathematical-method.md) |
+| Explore the Rust arena, collection counterfactuals and shared Transformer | [Arena Collection V2 (offline source)](experiments/arena-collection-v2/README.md) |
 | Train from scratch on the Debian Steam display | [Linux live training and OBS](docs/live-linux.md) |
 | Play a full solo run from the title screen | [Danger 5 launchers](#play-one-danger-5-run-on-windows) |
 | Watch wave 20 dash paths and attack warnings | [Boss trajectories and campaign results](tools/boss_lab/boss_paths/README.md) |

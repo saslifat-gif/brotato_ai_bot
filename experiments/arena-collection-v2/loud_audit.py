@@ -1,0 +1,34 @@
+"""Verify Loud-Attack and record a completed native match."""
+from marathon import *
+import sys,hashlib
+TRIAL=ROOT/'trial-marathon'
+sys.path[:0]=[str(TRIAL),str(TRIAL/'src')]
+from v4.rounded_verify import verify
+def commit(m):
+    state=read(FILE)
+    save,=PROFILE.glob('765*/save_v3_0.json')
+    check_slot(save)
+    require(m==TRIAL/('match-%03d'%(native_count(state)+1)),'Out of order')
+    cfg=read(m/'settings.json')
+    require(save.with_name('log.txt').read_bytes().startswith((m/'native.log').read_bytes()),'Native log mismatch')
+    for name,h in cfg['code'].items():
+        require(hashlib.sha256((m/'source'/Path(name).name).read_bytes()).hexdigest()==h,'Source mismatch '+name)
+    require(cfg['character']=='character_loud' and cfg['controller']=='loud_burst_mpc' and cfg['weapon']=='weapon_smg_1' and cfg['shop_controller']=='loud_burst_shop' and cfg['weights']==read(TRIAL/'loud-pins.json'),'Wrong Loud controller')
+    result=verify(m)
+    counts=read(m/'transformer_mpc.json')
+    require(result['policy_steps']=={'transformer_mpc':counts['movement']} and counts['movement']>0,'Movement calls')
+    rows=[json.loads(x) for x in (m/'smg-shop.jsonl').read_bytes().splitlines()] if (m/'smg-shop.jsonl').exists() else []
+    require(len(rows)==counts['shop'] and all(r['selected'] in r['legal'] for r in rows),'Shop calls')
+    require([g['id'] for g in read(m/'opening.json')['difficulty_build']['weapons']]==['weapon_smg_1'],'Expected SMG')
+    end=(m/'native.log').read_bytes().rsplit(b'--Run Data end--',1)[-1]
+    require((b'is_run_won' if result['victory'] else b'is_run_lost') in end,'Missing native marker')
+    (m/'verified.json').write_text(json.dumps(result,indent=2))
+    record(state,m,save)
+    event=dict(time=datetime.datetime.now().astimezone().isoformat(),match_id=m.relative_to(ROOT).as_posix(),role='Live Operator',source='live',model_version=cfg['weights'],event='Native match verified',evidence=dict(wave=result['wave'],victory=result['victory'],partial=result.get('partial_trial',False),calls=counts),next_action='Stop on victory. Only repeat after a verified loss.')
+    temp=FILE.with_suffix('.pending')
+    temp.write_text(json.dumps(state,indent=2))
+    os.replace(temp,FILE)
+    with (FILE.parent.parent/'events.jsonl').open('a') as f: print(json.dumps(event),file=f)
+    print(m.name,event['evidence'],flush=True)
+    return result
+if __name__=='__main__':commit(TRIAL/sys.argv[1])
