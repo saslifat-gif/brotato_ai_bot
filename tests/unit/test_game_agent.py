@@ -50,6 +50,8 @@ def test_one_training_note_per_wave_across_restart(tmp_path, monkeypatch):
     assert "29次" in notes[0]
     assert notes[1] == "wave 8"
     assert "33次" in notes[2]
+    events = (tmp_path / "coach-events.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [row["message"] for row in map(json.loads, events) if "message" in row] == notes
 
 
 def test_coach_does_not_treat_reduced_max_hp_as_damage(tmp_path, monkeypatch):
