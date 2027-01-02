@@ -31,6 +31,7 @@ def test_contact_economics_cover_regen_and_worst_case_armor_rounding():
     assert hit_price({}, 20) == 0
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_stack_value_scales_with_remaining_time_and_current_output():
     assert stack_seconds(-75, 30.54) == pytest.approx(5.)
     assert stack_seconds(-70, 30.54, hits=3) == pytest.approx(10.)
@@ -51,6 +52,7 @@ def test_stack_value_scales_with_remaining_time_and_current_output():
     assert paid_contact(s, [HazardRisk()]*9, (), None, None, 0) is None
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_masochist_extends_repayment_only_while_full_and_with_time_to_use_stack():
     s = arena()
     s["wave"].update(number=13, time_left=49.)
@@ -77,6 +79,7 @@ def test_axe_still_needs_recovery_before_a_damage_stack():
     assert trade_limit(s, s["enemies"]) == 0
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_masochist_reprices_the_next_stack_as_time_runs_out():
     s = arena()
     s["wave"].update(number=16, time_left=49.)
@@ -114,6 +117,7 @@ def test_scissors_turn_out_of_a_lethal_closing_pack_even_at_full_hp():
     assert not recovery_lap(s)
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_short_on_damage_masochist_can_pay_one_helmet_hit_then_recover():
     s = arena()
     s["player"].update(max_health=44, health=44)
@@ -132,6 +136,7 @@ def test_short_on_damage_masochist_can_pay_one_helmet_hit_then_recover():
 
 
 @pytest.mark.parametrize("character,reason", [("masochist", "stack"), ("bull", "detonate"), ("lich", "heal_trade")])
+@pytest.mark.usefixtures("reference_risk")
 def test_power_requires_a_contact_and_a_second_exit(character, reason):
     s = arena(character)
     # This walking charger is to our left. Its presence used to prevent a
@@ -153,6 +158,7 @@ def test_power_requires_a_contact_and_a_second_exit(character, reason):
 @pytest.mark.parametrize("character", ["masochist", "bull", "lich"])
 @pytest.mark.parametrize("cause", ["hp", "expensive", "elite", "regen", "blood", "warning",
                                     "no_escape", "late", "dash", "unknown"])
+@pytest.mark.usefixtures("reference_risk")
 def test_never_finance_a_trade_with_dodge_or_future_kills(character, cause):
     s = arena(character)
     s["combat"]["hud_stats"]["dodge"] = 60
@@ -176,9 +182,10 @@ def test_missing_contact_benefit_has_no_trade_budget(name):
     assert trade_limit(s, s["enemies"]) == 0.
 
 
-@pytest.mark.parametrize("cause", ["none", "wounded", "late", "tough", "projectile", "no_exit"])
+@pytest.mark.parametrize("cause", ["none", "wounded", "critical", "late", "tough", "projectile", "no_exit"])
+@pytest.mark.usefixtures("reference_risk")
 def test_bull_can_check_a_second_approach_with_one_route_solve(monkeypatch, cause):
-    s = arena("bull", 59 if cause == "wounded" else 60)
+    s = arena("bull", 59 if cause == "wounded" else 20 if cause == "critical" else 60)
     s["combat"]["hud_stats"].update(percent_damage=0)
     s["enemies"][0].update(health=21)
     s["enemies"].append(dict(id="spitter", contact_damage=7, radius=21,
@@ -192,8 +199,10 @@ def test_bull_can_check_a_second_approach_with_one_route_solve(monkeypatch, caus
     monkeypatch.setattr("brotato_ai.control.trajectory.route_matrix", check_routes)
     risks = [HazardRisk(projectile=.1 if cause == "projectile" else 0)] * 9
     result = paid_contact(s, risks, {4, 6, 8}, None, None, 0)
-    assert result == ((3, "detonate") if cause == "none" else None)
-    assert calls == ([["helmet_alien"]] if cause in ("none", "no_exit") else [])
+    # Support targets remain valuable after wave 10 and after a small hit.
+    reachable = cause in ("none", "wounded", "late")
+    assert result == ((3, "support_blast") if reachable else None)
+    assert calls == ([["helmet_alien"]] if reachable or cause == "no_exit" else [])
 
 
 @pytest.mark.parametrize("cause", ["none", "too_late", "unpaid", "wounded", "elite", "later_wave",
@@ -219,19 +228,22 @@ def test_bull_final_pass_needs_a_paid_one_shot_with_time_to_spare(cause):
     assert result == ((4, "detonate") if cause == "none" else None)
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_bull_can_price_a_spitter_without_ignoring_a_projectile():
     s = arena("bull")
     s["combat"]["hud_stats"].update(percent_damage=0)
     s["enemies"][0].update(id="spitter", health=21, contact_damage=7)
-    assert paid_contact(s, [HazardRisk()]*9, (), None, None, 0) == (4, "detonate")
+    assert paid_contact(s, [HazardRisk()]*9, (), None, None, 0) == (4, "support_blast")
     assert paid_contact(s, [HazardRisk(projectile=.1)]*9, (), None, None, 0) is None
     s["enemies"][0]["health"] = 31
     assert paid_contact(s, [HazardRisk()]*9, (), None, None, 0) is None
 
 
 @pytest.mark.parametrize("cause", ["none", "health", "too_strong", "warning", "projectile",
-                                   "close", "charging", "attacking", "no_reserve", "ordinary"])
-def test_bull_only_targets_clearable_buffer_with_distant_elite(cause):
+                                   "close", "charging", "attacking", "no_reserve", "ordinary",
+                                   "near_charge", "near_attack", "clear_projectile"])
+@pytest.mark.usefixtures("reference_risk")
+def test_bull_prices_targets_and_checks_the_escape_route_near_elites(cause):
     s = arena("bull")
     s["wave"].update(number=17)
     s["player"].update(health=74, max_health=74)
@@ -244,16 +256,25 @@ def test_bull_only_targets_clearable_buffer_with_distant_elite(cause):
     if cause == "health": s["player"]["health"] -= 1
     if cause == "too_strong": s["enemies"][0]["health"] = 137
     if cause == "warning": s["attack_indicators"] = [dict(radius=80)]
-    if cause == "projectile": s["projectiles"] = [dict(hostile=True)]
-    if cause == "close": boss["position"]["x"] = 500
-    if cause == "charging": boss["is_charging"] = True
-    if cause == "attacking": boss["is_attacking"] = True
+    if cause in ("projectile", "clear_projectile"):
+        s["projectiles"] = [dict(hostile=True, position=dict(x=100, y=20), velocity=dict(x=-100, y=0))]
+    if cause in ("close", "near_charge", "near_attack"): boss["position"]["x"] = 500
+    if cause in ("charging", "near_charge"): boss["is_charging"] = True
+    if cause in ("attacking", "near_attack"): boss["is_attacking"] = True
     if cause == "no_reserve": boss["contact_damage"] = 48
     if cause == "ordinary": s["enemies"][0]["id"] = "helmet_alien"
-    result = paid_contact(s, [HazardRisk()]*9, (), None, None, 0)
-    assert result == ((4, "detonate") if cause == "none" else None)
+    # A distant projectile cannot veto the whole map. A threatened lane must.
+    risks = [HazardRisk(projectile=.2 if cause == "projectile" else 0.)]*9
+    result = paid_contact(s, risks, (), None, None, 0)
+    if cause == "ordinary":
+        assert result == (4, "elite_blast")
+    elif cause in ("none", "clear_projectile", "charging", "attacking"):
+        assert result == (4, "support_blast")
+    else:
+        assert result is None
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_lich_reclaims_one_small_hit_and_stops_when_healing_is_already_active():
     s = arena("lich")
     s["combat"]["hud_stats"].update(hp_regeneration=10, armor=0)
@@ -296,6 +317,7 @@ def test_bull_clears_a_group_with_one_blast_and_skips_enemies_with_too_much_heal
 
 
 @pytest.mark.parametrize("char,reason", [("bull", "pack_blast"), ("masochist", "pack_stack")])
+@pytest.mark.usefixtures("reference_risk")
 def test_pack_allows_a_second_blast_or_swing_only_when_able_to_pay_for_three_hits(char, reason):
     s = arena(char)
     s["combat"]["hud_stats"].update(percent_damage=0 if char == "bull" else -80)
@@ -314,6 +336,7 @@ def test_pack_allows_a_second_blast_or_swing_only_when_able_to_pay_for_three_hit
     assert paid_contact(s, safe, (), None, None, 0) is None
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_low_damage_scissors_can_afford_a_pack_only_with_time_and_full_hp():
     s = arena()
     s["combat"]["hud_stats"].update(hp_regeneration=25, armor=11, percent_damage=-70)
@@ -335,6 +358,7 @@ def test_low_damage_scissors_can_afford_a_pack_only_with_time_and_full_hp():
     assert limit() == 0.
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_pair_of_four_point_hits_requires_scissors_recovery_and_two_hit_buffer():
     s = arena()
     s["player"].update(health=26, max_health=26)
@@ -402,3 +426,28 @@ def test_income_never_cancels_escape(hazard):
     if hazard == "wave": s["wave"]["number"] = 20
     assert material_run(s, risks, 1, np.zeros(9), routes, None, 0., blocked) is None
 
+
+@pytest.mark.parametrize("character", ["bull", "lich", "masochist"])
+def test_live_risk_keeps_vetoes_and_cannot_spend_last_hp(character):
+    from brotato_ai.control import trades
+
+    assert trades.RISK_APPETITE == 3.
+    s = arena(character)
+    risk = [HazardRisk()] * 9
+    assert 0 < trade_limit(s, s["enemies"]) < s["player"]["health"]
+    assert paid_contact(s, risk, (), None, None, 0) is not None
+    assert paid_contact(s, [HazardRisk(projectile=1.)]*9, (), None, None, 0) is None
+    s["attack_indicators"] = [dict(radius=100)]
+    assert trade_limit(s, s["enemies"]) == 0
+    s["attack_indicators"] = []
+    s["player"]["health"] = 1
+    assert trade_limit(s, s["enemies"]) == 0
+
+
+def test_live_multiplier_prices_bull_against_a_distant_elite():
+    s = arena("bull")
+    s["combat"]["hud_stats"].update(armor=15, hp_regeneration=200, percent_damage=0)
+    s["enemies"].append(dict(is_elite=True, radius=50, position=dict(x=150, y=640), contact_damage=8))
+    assert trade_limit(s, s["enemies"]) == pytest.approx(.15 * 60 * 3)
+    s["enemies"][-1]["position"]["x"] = 730
+    assert trade_limit(s, s["enemies"]) == 0

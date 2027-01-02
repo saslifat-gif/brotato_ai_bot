@@ -104,6 +104,7 @@ def test_buffer_bonus_cannot_move_into_a_costlier_lane_or_replace_guide_mechanic
         assert not result or result[1] != "buffer_shot"
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_lich_seeks_heal_on_hit_only_with_firing_window_and_room():
     s = arena("lich", hp=39, reach=300)
     s["enemies"] = [target(335)]
@@ -209,6 +210,7 @@ def test_golem_surfs_shield_range_at_half_hp_brawler_closes_the_gap():
 
 
 @pytest.mark.parametrize("guard", ["warning", "projectile", "wall", "single_exit", "low_health", "reverse"])
+@pytest.mark.usefixtures("reference_risk")
 def test_closed_firing_line_leaves_emergency_direction_intact(guard):
     s = arena()
     risks = [HazardRisk()] * 9
@@ -228,6 +230,7 @@ def test_closed_firing_line_leaves_emergency_direction_intact(guard):
     assert not result or (guard=="reverse" and result[0] not in (3,5,7))
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_elite_finish_requires_health_time_a_clear_lane_and_reachable_target():
     s = arena("jack")
     s["combat"]["weapons"][0].update(id="weapon_laser_gun", crit_chance=0, piercing=0)
@@ -302,6 +305,7 @@ def test_guide_style_uses_equipped_weapons_in_this_wave(char,gear,melee,expected
     assert approach_style(c, dict(number=10)) == expected
 
 
+@pytest.mark.usefixtures("reference_risk")
 def test_wounded_vampire_skims_a_pack_only_with_reserve_and_two_moving_exits():
     s = arena("vampire", hp=33, reach=155)
     shield = dict(s["combat"]["weapons"][0], id="weapon_spiky_shield")
@@ -333,3 +337,11 @@ def test_long_reach_boss_approach_keeps_distance_at_500_instead_of_closing():
     s["combat"]["character_id"] = "character_ranger"
     assert firing_lane(s,[boss],(1000,750),1)[0] > 0
 
+
+
+def test_live_lich_takes_the_lower_health_trade_only_when_ready():
+    s = arena("lich", hp=28, reach=300)
+    s["enemies"] = [target(335)]
+    assert move(s, 3) == (4, "heal_hit")
+    s["combat"]["weapons"][0].update(ready=False, cooldown_remaining=.8)
+    assert move(s, 3) is None

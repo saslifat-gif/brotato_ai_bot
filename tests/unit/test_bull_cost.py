@@ -99,12 +99,17 @@ def test_refresh_preserves_shop_cash_and_the_three_blast_breakpoint():
 def test_late_pursuit_margin_priced_in_hp_stops_at_target_speed():
     a = Counter(speed=19, armor=15, hp_regeneration=50)
     b = RosterBuild.from_state("character_bull", 14, a, Counter(), 72, {})
-    assert pursuit_margin_hp(b, dict(speed=6)) == pytest.approx(14*8.1/47)
-    assert pursuit_margin_hp(b, dict(speed=-6)) == pytest.approx(-14*8.1/47)
+    assert pursuit_margin_hp(b, dict(speed=6)) == pytest.approx(14*3*8.1/47)
+    assert pursuit_margin_hp(b, dict(speed=-6)) == pytest.approx(-14*3*8.1/47)
     b.stats["speed"] = 39
-    assert pursuit_margin_hp(b, dict(speed=6)) == pytest.approx(14*1.35/47)
+    assert pursuit_margin_hp(b, dict(speed=6)) == pytest.approx(14*3*1.35/47)
     b.stats["speed"] = 40
     assert pursuit_margin_hp(b, dict(speed=3)) == 0.
     b.stats["speed"] = 19
+    # Three approaches by wave 10, one on wave 8, none before wave 8.
     b.wave = 10
+    assert pursuit_margin_hp(b, dict(speed=6)) == pytest.approx(9*3*8.1/47)
+    b.wave = 8
+    assert pursuit_margin_hp(b, dict(speed=6)) == pytest.approx(9*8.1/47)
+    b.wave = 7
     assert pursuit_margin_hp(b, dict(speed=6)) == 0.
