@@ -1,6 +1,7 @@
 """Isolation and checkpoint tests with synthetic inputs, without Steam."""
 
 import json
+import os
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -44,7 +45,8 @@ def test_linux_stage_isolated(tmp_path):
     (game / "Brotato.x86_64").chmod(0o700)
     target = tmp_path / "copy"
     staged = stage(game, target, "3741034628")
-    assert (staged / "Brotato.x86_64").stat().st_mode & 0o100
+    if os.name == "posix":
+        assert (staged / "Brotato.x86_64").stat().st_mode & 0o100
     for file in [
         "Brotato.x86_64",
         "Brotato.pck",

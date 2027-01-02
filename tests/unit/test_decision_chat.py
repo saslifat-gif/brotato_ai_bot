@@ -7,8 +7,13 @@ import pytest
 from tools.launch import decision_chat as chat
 
 
+unix_socket = pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="Unix datagram socket")
+
+
 @pytest.fixture
 def receiver(tmp_path, monkeypatch):
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("Unix datagram socket")
     # English-only test systems may lack the laptop's CJK font.
     if not chat.FONT.is_file():
         monkeypatch.setattr(chat, "FONT", chat.BOLD)
@@ -67,11 +72,13 @@ def test_reject_invalid_data(receiver):
     assert receiver.active is None
 
 
+@unix_socket
 def test_missing_reader(tmp_path):
     with pytest.raises(FileNotFoundError):
         chat.send(None, tmp_path / "missing")
 
 
+@unix_socket
 def test_viewer_reply_waits_for_a_new_reader_and_sends_once(tmp_path, monkeypatch):
     path = tmp_path / "handoff"
     if not chat.FONT.is_file():
@@ -93,6 +100,7 @@ def test_viewer_reply_waits_for_a_new_reader_and_sends_once(tmp_path, monkeypatc
             reader.close()
 
 
+@unix_socket
 def test_only_explicit_replies_can_wait_and_they_expire(tmp_path, monkeypatch):
     path = tmp_path / "offline"
     if not chat.FONT.is_file():

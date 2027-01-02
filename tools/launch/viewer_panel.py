@@ -136,6 +136,11 @@ def match_context(session):
     return context
 
 
+def available_mib():
+    with open("/proc/meminfo") as memory:
+        return next(int(line.split()[1]) // 1024 for line in memory if line.startswith("MemAvailable:"))
+
+
 def progress():
     session = RUNS / (RUNS / "current").read_text().strip()
     status = session / "match-001" / "status.json"
@@ -151,8 +156,7 @@ def progress():
             state = "starting"
         s = dict(wave=0, hp=None, updates=0)
         updated = manifest.stat().st_mtime
-    with open("/proc/meminfo") as memory:
-        available = next(int(line.split()[1]) // 1024 for line in memory if line.startswith("MemAvailable:"))
+    available = available_mib()
     connected = bubble_reader()
     return dict(session=session.name, state=state, wave=s["wave"], left=round(s.get("wave_left") or 0),
                 free_mib=available, bubbles=connected,

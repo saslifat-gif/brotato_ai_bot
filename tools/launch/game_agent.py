@@ -351,7 +351,7 @@ class Agent:
                     self.evasion_wave = event["wave"]
 
     def log(self, **entry):
-        with (self.match / "coach-events.jsonl").open("a") as f:
+        with (self.match / "coach-events.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(dict(time=time.time(), **entry), ensure_ascii=False)+"\n")
 
     def announce(self, message, now, kind, until=None):

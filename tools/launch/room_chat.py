@@ -9,7 +9,6 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 import zlib
 
-from tools.launch.bilibili import room_link
 from tools.launch.viewer_panel import progress
 
 
@@ -41,6 +40,7 @@ def recent(rows, since, previous, current):
 
 
 def messages():
+    from tools.launch.bilibili import room_link
     link = room_link()
     if not link:
         raise SystemExit("Missing viewer room number.")

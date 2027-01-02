@@ -4,7 +4,7 @@ import multiprocessing as mp
 import os
 import threading
 
-WORKERS=len(os.sched_getaffinity(0))
+WORKERS = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
 _function=None
 
 
@@ -16,7 +16,7 @@ def _invoke(job):
 def worker_pool(function,workers):
     """Reuse forked workers when only job arguments change between updates."""
     global _function
-    if workers<2 or threading.active_count()!=1 or mp.current_process().daemon:
+    if 'fork' not in mp.get_all_start_methods() or workers<2 or threading.active_count()!=1 or mp.current_process().daemon:
         yield lambda jobs: map(function,jobs)
         return
     if _function is not None:

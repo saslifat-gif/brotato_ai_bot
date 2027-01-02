@@ -13,6 +13,9 @@ from v4.practice.runtime import digest
 
 @pytest.mark.parametrize('selected,frozen', [(True,False),(False,False),(True,True)])
 def test_bull_trial_keeps_parent_separate(tmp_path, monkeypatch, selected, frozen):
+    pytest.importorskip('fcntl', reason='Linux launcher takes an advisory file lock')
+    from v4 import live_storage
+    monkeypatch.setattr(live_storage, 'usage', lambda models: (0, 20 * live_storage.GiB))
     runs = tmp_path / 'models/live-linux'
     parent = runs / 'parent'
     parent.mkdir(parents=True)

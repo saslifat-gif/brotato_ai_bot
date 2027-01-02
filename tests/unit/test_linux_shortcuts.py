@@ -1,6 +1,5 @@
 """Exercise the SSH controls in a disposable home with no real services."""
 
-import fcntl
 import json
 import os
 import shutil
@@ -8,6 +7,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
+fcntl = pytest.importorskip('fcntl', reason='Linux session locks, systemd and shell scripts')
 
 ROOT = Path(__file__).resolve().parents[2]
 

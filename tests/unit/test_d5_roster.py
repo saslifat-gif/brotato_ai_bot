@@ -316,7 +316,7 @@ def test_knight_prices_stat_changes_including_bonus_melee():
     assert harvest["effects"][0]["value"] == attack["effects"][0]["value"] == 10
 
 
-def test_stop_to_fire_only_in_a_safe_lane():
+def test_stop_to_fire_only_in_a_safe_lane(reference_risk):
     risks = {i: HazardRisk() for i in range(9)}
     state = dict(player=dict(position=dict(x=0, y=0)), combat=dict(character_id="character_soldier"),
                  enemies=[dict(position=dict(x=200, y=30))])
@@ -538,3 +538,13 @@ def test_status_lock_does_not_abort_combat(tmp_path, monkeypatch):
     assert json.loads((tmp_path/"status.json").read_bytes())["wave"] == 5
     save(tmp_path/"finish.json", {"wave": 17})
     assert json.loads((tmp_path/"finish.json").read_bytes())["wave"] == 17
+
+
+def test_live_soldier_budget_still_rejects_dangerous_stops():
+    state = dict(player=dict(position=dict(x=0, y=0)), combat=dict(character_id="character_soldier"),
+                 enemies=[dict(position=dict(x=200, y=30))])
+    risks = [HazardRisk()] * 9
+    assert safe_stop(state, risks, np.ones((9, 9)))
+    assert not safe_stop(state, risks, np.full((9, 9), 1.03))
+    state["attack_indicators"] = [dict(active=True)]
+    assert not safe_stop(state, risks, None)

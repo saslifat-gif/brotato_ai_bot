@@ -20,6 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "tzdata; sys_platform == 'win32'",
 ]
 ocr = [
     "winrt-runtime>=3.2; sys_platform == 'win32'",
@@ -43,6 +44,6 @@ include = ["brotato_ai", "brotato_ai.*", "v4", "v4.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-v4 = ["mod/**/*"]
+v4 = ["mod/**/*", "arena/Cargo.toml", "arena/Cargo.lock", "arena/*.csv", "arena/src/*.rs", "arena/src/sim/*.rs"]
 
 

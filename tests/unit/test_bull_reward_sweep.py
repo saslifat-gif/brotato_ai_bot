@@ -1,5 +1,6 @@
 """Reward search, paired comparisons and checkpoint handoff without a game."""
 import json
+from pathlib import Path
 import subprocess
 
 import numpy as np
@@ -75,7 +76,7 @@ def test_timeout_keeps_good_model_and_honors_stop(local, monkeypatch):
     handoff.between_matches(local)
     spec = json.loads(request.read_text())
     assert spec['parent'] == local.name and spec['mode']=='alternate'
-    assert spec['checkpoint'] == 'models/arena/alternate-01/offline.zip'
+    assert Path(spec['checkpoint']).as_posix() == 'models/arena/alternate-01/offline.zip'
     request.unlink()
     (local.parent/'stop.request').touch()
     handoff.between_matches(local)
@@ -96,7 +97,7 @@ def test_swap_only_after_paired_verification(local,monkeypatch):
     handoff.between_matches(local)
     spec = json.loads((local.parent/'bull-arena-once.json').read_text())
     assert spec['reward_parameters']['materials']==.95
-    assert spec['checkpoint']=='models/arena/alternating/match/offline.zip'
+    assert Path(spec['checkpoint']).as_posix() == 'models/arena/alternating/match/offline.zip'
     (handoff.ROOT/spec['checkpoint']).write_bytes(b'changed')
     with pytest.raises(RuntimeError,match='mismatch'):
         handoff.read_best(handoff.BANK/'best.json')

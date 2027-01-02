@@ -27,6 +27,7 @@ def _run_module(module_name: str, args: list[str]) -> int:
 
 
 COMMANDS = {
+    "hall": ("v4.hall", "Train or benchmark a shared movement policy in the Rust arena"),
     "install-mod": ("v4.install_mod", "Install the Godot RL bridge mod into Brotato"),
     "record-human": (
         "v4.record_human_demo",
