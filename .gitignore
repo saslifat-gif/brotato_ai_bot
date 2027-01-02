@@ -50,3 +50,4 @@ temp/
 /dist/
 *.egg-info/
 .ruff_cache/
+/v4/arena/target/

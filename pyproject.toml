@@ -43,6 +43,6 @@ include = ["brotato_ai", "brotato_ai.*", "v4", "v4.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-v4 = ["mod/**/*"]
+v4 = ["mod/**/*", "arena/Cargo.toml", "arena/Cargo.lock", "arena/*.csv", "arena/src/*.rs", "arena/src/sim/*.rs"]
 
 
