@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+pytest.importorskip('fcntl', reason='POSIX archive locks and owner checks')
 from tools.launch import storage
 from v4 import live_storage as logs
 

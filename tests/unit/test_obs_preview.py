@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 
 import pytest
@@ -9,7 +10,8 @@ from tools.launch import obs_preview
 def test_private_obs_profile_only_decodes_the_composited_local_game(tmp_path):
     base = tmp_path / "preview"
     obs_preview.prepare_preview(base, "/test-feed.ts")
-    assert base.stat().st_mode & 0o077 == 0
+    if os.name == 'posix':
+        assert base.stat().st_mode & 0o077 == 0
     root = base / "obs-studio"
     assert "PreviewEnabled=true" in (root / "global.ini").read_text()
     profile = root / "basic/profiles/Brotato"

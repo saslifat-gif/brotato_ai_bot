@@ -18,6 +18,16 @@ WIDTH = 606
 HEIGHT = 196
 FONT = Path.home() / ".local/share/fonts/brotato-wqy-zenhei.ttc"
 BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+# Prefer the stream's configured font. Fresh installs can use a system CJK face.
+if os.name == "nt":
+    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    BOLD = str(fonts / "arialbd.ttf")
+    if not FONT.is_file():
+        FONT = fonts / "msyh.ttc"
+elif not FONT.is_file():
+    FONT = Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc")
+if not FONT.is_file():
+    FONT = Path(BOLD)
 
 
 def channel():

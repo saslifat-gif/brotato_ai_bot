@@ -20,6 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "tzdata; sys_platform == 'win32'",
 ]
 ocr = [
     "winrt-runtime>=3.2; sys_platform == 'win32'",

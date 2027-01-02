@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import gc
 import json
 import os
@@ -925,6 +924,7 @@ def _train(game, menu, learner, output, limit, journal):
 
 
 def main():
+    import fcntl  # Only the Linux session launcher takes a process lock.
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--new-profile", action="store_true", help="Start from no unlocks on Danger 0")
     p.add_argument("--resume", type=Path, help="trusted local PPO zip")

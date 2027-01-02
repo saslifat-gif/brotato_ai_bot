@@ -120,6 +120,7 @@ def test_chat_stays_available_while_native_menus_are_loading(tmp_path, monkeypat
     from types import SimpleNamespace
     from tools.launch import viewer_panel
 
+    monkeypatch.setattr(viewer_panel, "available_mib", lambda: 8192)
     monkeypatch.setattr(viewer_panel, "RUNS", tmp_path)
     monkeypatch.setattr(viewer_panel, "bubble_reader", lambda: True)
     session = tmp_path / "next"
@@ -225,6 +226,7 @@ def test_reader_includes_displayed_combat_stats_and_accepts_older_runs(tmp_path,
     import json
     from tools.launch import viewer_panel
 
+    monkeypatch.setattr(viewer_panel, "available_mib", lambda: 8192)
     monkeypatch.setattr(viewer_panel, "RUNS", tmp_path)
     monkeypatch.setattr(viewer_panel, "bubble_reader", lambda: True)
     (tmp_path / "current").write_text("session")

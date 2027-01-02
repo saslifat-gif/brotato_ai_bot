@@ -19,7 +19,7 @@ def test_local_report_reads_wallet_deltas_once(tmp_path):
     assert log.read_text() == "prior\n"
     for _ in range(2):
         report_shop(match, "character_streamer", "death")
-    text = log.read_text()
+    text = log.read_text(encoding='utf8')
     assert text.startswith("prior\n") and text.count("**trainer**") == 1
     assert "购买后减少30（其中主播预留特例30）" in text
     assert "刷新后减少4材料" in text and "第2店离开时余56，武器6把" in text
